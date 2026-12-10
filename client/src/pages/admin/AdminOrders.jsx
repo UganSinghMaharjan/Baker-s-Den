@@ -1,5 +1,5 @@
 import { useState, useEffect, useMemo } from 'react'
-import api from '../../services/api'
+import api, { downloadOrderInvoicePdf } from '../../services/api'
 import { useShop } from '../../context/ShopContext'
 
 const ORDER_STATUSES = [
@@ -27,6 +27,19 @@ export default function AdminOrders() {
   const [paymentFilter, setPaymentFilter] = useState('All')
   const [selectedOrder, setSelectedOrder] = useState(null)
   const [updatingOrderId, setUpdatingOrderId] = useState(null)
+  const [downloadingInvoiceId, setDownloadingInvoiceId] = useState(null)
+
+  const handleDownloadInvoice = async (orderId) => {
+    setDownloadingInvoiceId(orderId)
+    try {
+      await downloadOrderInvoicePdf(orderId, { isAdmin: true })
+      showToast('Invoice PDF downloaded.', 'success')
+    } catch (err) {
+      showToast(err.message || 'Could not download invoice PDF.', 'error')
+    } finally {
+      setDownloadingInvoiceId(null)
+    }
+  }
 
   useEffect(() => {
     let active = true
@@ -59,13 +72,16 @@ export default function AdminOrders() {
       }
       if (q) {
         const matchId = order.orderId.toLowerCase().includes(q)
+        const matchTrackId = String(order.trackingId || '')
+          .toLowerCase()
+          .includes(q)
         const matchName = String(order.customer?.name || '')
           .toLowerCase()
           .includes(q)
         const matchPhone = String(order.customer?.phone || '')
           .toLowerCase()
           .includes(q)
-        if (!matchId && !matchName && !matchPhone) return false
+        if (!matchId && !matchTrackId && !matchName && !matchPhone) return false
       }
       return true
     })
@@ -194,7 +210,14 @@ export default function AdminOrders() {
                     className="border-b last:border-b-0 hover:bg-[#fdf6f2]"
                     style={{ borderColor: 'var(--border-light)' }}
                   >
-                    <td className="py-3.5 px-4 font-bold whitespace-nowrap">{order.orderId}</td>
+                    <td className="py-3.5 px-4 whitespace-nowrap">
+                      <p className="font-bold">{order.orderId}</p>
+                      {order.trackingId && (
+                        <p className="text-[11px] font-semibold" style={{ color: 'var(--accent-brown)' }}>
+                          Track: {order.trackingId}
+                        </p>
+                      )}
+                    </td>
                     <td className="py-3.5 px-4">
                       <p className="font-bold">{order.customer?.name}</p>
                       <p className="text-[11px]" style={{ color: 'var(--text-muted)' }}>
@@ -255,22 +278,54 @@ export default function AdminOrders() {
                         ))}
                       </select>
                     </td>
-                    <td className="py-3.5 px-4 text-right font-serif-editorial text-lg font-bold">
-                      ₹{Number(order.totals?.grandTotal || 0).toLocaleString('en-IN')}
+                    <td className="py-3.5 px-4 text-right">
+                      <p className="font-serif-editorial text-lg font-bold">
+                        ₹{Number(order.totals?.grandTotal || 0).toLocaleString('en-IN')}
+                      </p>
+                      {(order.couponCode || order.coupon?.code) && (
+                        <p
+                          className="text-[10px] font-bold whitespace-nowrap"
+                          style={{ color: 'var(--success-color)' }}
+                        >
+                          {order.couponCode || order.coupon?.code} (&minus;₹
+                          {Number(
+                            order.discountAmount ||
+                              order.coupon?.discountAmount ||
+                              order.totals?.discount ||
+                              0
+                          ).toLocaleString('en-IN')}
+                          )
+                        </p>
+                      )}
                     </td>
                     <td className="py-3.5 px-4 text-right">
-                      <button
-                        type="button"
-                        onClick={() => setSelectedOrder(order)}
-                        className="px-3.5 py-1.5 rounded-full text-xs font-bold border hover:bg-[#fceee6] cursor-pointer whitespace-nowrap min-h-[44px] sm:min-h-[34px]"
-                        style={{
-                          backgroundColor: 'var(--bg-card)',
-                          borderColor: 'var(--border-selected)',
-                          color: 'var(--accent-brown)',
-                        }}
-                      >
-                        View Details
-                      </button>
+                      <div className="inline-flex items-center justify-end gap-2">
+                        <button
+                          type="button"
+                          onClick={() => handleDownloadInvoice(order.orderId)}
+                          disabled={downloadingInvoiceId === order.orderId}
+                          className="px-3 py-1.5 rounded-full text-xs font-bold border hover:bg-[#fceee6] cursor-pointer whitespace-nowrap min-h-[44px] sm:min-h-[34px] disabled:opacity-60"
+                          style={{
+                            backgroundColor: 'var(--bg-pill)',
+                            borderColor: 'var(--border-card)',
+                            color: 'var(--accent-brown)',
+                          }}
+                        >
+                          {downloadingInvoiceId === order.orderId ? 'PDF…' : '⬇ Invoice'}
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => setSelectedOrder(order)}
+                          className="px-3.5 py-1.5 rounded-full text-xs font-bold border hover:bg-[#fceee6] cursor-pointer whitespace-nowrap min-h-[44px] sm:min-h-[34px]"
+                          style={{
+                            backgroundColor: 'var(--bg-card)',
+                            borderColor: 'var(--border-selected)',
+                            color: 'var(--accent-brown)',
+                          }}
+                        >
+                          View Details
+                        </button>
+                      </div>
                     </td>
                   </tr>
                 ))}
@@ -310,6 +365,11 @@ export default function AdminOrders() {
                 >
                   Order {selectedOrder.orderId}
                 </h2>
+                {selectedOrder.trackingId && (
+                  <p className="text-xs font-bold" style={{ color: 'var(--accent-brown)' }}>
+                    Track ID: {selectedOrder.trackingId}
+                  </p>
+                )}
                 <p className="text-xs" style={{ color: 'var(--text-muted)' }}>
                   Placed on{' '}
                   {new Date(
@@ -358,7 +418,7 @@ export default function AdminOrders() {
                   Fulfillment ({selectedOrder.delivery?.method})
                 </p>
                 {selectedOrder.delivery?.method === 'pickup' ? (
-                  <p className="font-semibold">Store Pickup at Carmichael Road Studio</p>
+                  <p className="font-semibold">Store Pickup at Baluwatar, Kathmandu Studio</p>
                 ) : (
                   <p className="font-semibold">
                     {selectedOrder.delivery?.addressLine1},{' '}
@@ -409,6 +469,55 @@ export default function AdminOrders() {
               </ul>
             </div>
 
+            {/* Applied Coupon & Order Totals Breakdown */}
+            <div
+              className="p-3.5 rounded-2xl border text-xs space-y-1.5"
+              style={{
+                backgroundColor: 'var(--bg-subtle)',
+                borderColor: 'var(--border-light)',
+              }}
+            >
+              <div className="flex justify-between">
+                <span style={{ color: 'var(--text-muted)' }}>Subtotal</span>
+                <span className="font-semibold">
+                  ₹{Number(selectedOrder.totals?.subtotal || 0).toLocaleString('en-IN')}
+                </span>
+              </div>
+              {(selectedOrder.couponCode || selectedOrder.coupon?.code) && (
+                <div
+                  className="flex justify-between font-bold"
+                  style={{ color: 'var(--success-color)' }}
+                >
+                  <span>
+                    Coupon ({selectedOrder.couponCode || selectedOrder.coupon?.code})
+                  </span>
+                  <span>
+                    &minus;₹
+                    {Number(
+                      selectedOrder.discountAmount ||
+                        selectedOrder.coupon?.discountAmount ||
+                        selectedOrder.totals?.discount ||
+                        0
+                    ).toLocaleString('en-IN')}
+                  </span>
+                </div>
+              )}
+              <div className="flex justify-between">
+                <span style={{ color: 'var(--text-muted)' }}>Delivery</span>
+                <span className="font-semibold">
+                  {Number(selectedOrder.totals?.deliveryFee || 0) === 0
+                    ? 'FREE'
+                    : `₹${Number(selectedOrder.totals?.deliveryFee).toLocaleString('en-IN')}`}
+                </span>
+              </div>
+              <div className="flex justify-between">
+                <span style={{ color: 'var(--text-muted)' }}>GST</span>
+                <span className="font-semibold">
+                  ₹{Number(selectedOrder.totals?.tax || 0).toLocaleString('en-IN')}
+                </span>
+              </div>
+            </div>
+
             {/* Status Update inside Modal */}
             <div
               className="pt-4 border-t flex flex-wrap items-center justify-between gap-3 text-xs"
@@ -434,9 +543,26 @@ export default function AdminOrders() {
                   ))}
                 </select>
               </div>
-              <span className="font-serif-editorial text-2xl font-bold">
-                Total: ₹{Number(selectedOrder.totals?.grandTotal || 0).toLocaleString('en-IN')}
-              </span>
+              <div className="flex flex-wrap items-center gap-3">
+                <button
+                  type="button"
+                  onClick={() => handleDownloadInvoice(selectedOrder.orderId)}
+                  disabled={downloadingInvoiceId === selectedOrder.orderId}
+                  className="btn-pill-toggle px-4 py-2 rounded-full text-xs font-bold border cursor-pointer min-h-[44px] sm:min-h-[36px] disabled:opacity-60"
+                  style={{
+                    backgroundColor: 'var(--bg-pill)',
+                    borderColor: 'var(--border-selected)',
+                    color: 'var(--accent-brown)',
+                  }}
+                >
+                  {downloadingInvoiceId === selectedOrder.orderId
+                    ? 'Preparing PDF…'
+                    : '⬇ Download Invoice'}
+                </button>
+                <span className="font-serif-editorial text-2xl font-bold">
+                  Total: ₹{Number(selectedOrder.totals?.grandTotal || 0).toLocaleString('en-IN')}
+                </span>
+              </div>
             </div>
           </div>
         </div>

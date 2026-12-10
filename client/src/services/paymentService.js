@@ -180,7 +180,7 @@ const razorpayAdapter = {
     const res = await axios.post(
       `${getApiBase()}/payments/create`,
       { orderId, method },
-      { timeout: 3500 }
+      { timeout: 10000 }
     )
     return res.data
   },
@@ -189,7 +189,7 @@ const razorpayAdapter = {
     const res = await axios.post(
       `${getApiBase()}/payments/verify`,
       verificationPayload,
-      { timeout: 3500 }
+      { timeout: 10000 }
     )
     return res.data
   },
@@ -274,6 +274,7 @@ export const paymentService = {
     couponCode,
     items = [],
     deliveryMethod = 'delivery',
+    customer = {},
     fallbackSubtotal = 0,
   }) {
     const cleanCode = String(couponCode || '').trim().toUpperCase()
@@ -287,17 +288,21 @@ export const paymentService = {
           couponCode: cleanCode,
           items: items.map((i) => ({ id: i.id, quantity: i.quantity })),
           deliveryMethod,
+          customer: {
+            phone: customer?.phone || '',
+            email: customer?.email || '',
+          },
           subtotal: fallbackSubtotal,
         },
         { timeout: 2500 }
       )
       return { ...res.data, source: 'server' }
     } catch (err) {
-      if (err.response && err.response.status === 400) {
+      if (err.response && (err.response.status === 400 || err.response.status === 429)) {
         return {
           valid: false,
           code: cleanCode,
-          error: err.response.data?.error || 'Invalid coupon code.',
+          error: err.response.data?.error || 'Invalid or expired coupon code.',
           source: 'server',
         }
       }
@@ -310,6 +315,7 @@ export const paymentService = {
     items = [],
     deliveryMethod = 'delivery',
     couponCode = '',
+    customer = {},
     catalogProducts = PRODUCTS,
   }) {
     if (!Array.isArray(items) || items.length === 0) {
@@ -325,6 +331,10 @@ export const paymentService = {
           items: items.map((i) => ({ id: i.id, quantity: i.quantity })),
           deliveryMethod,
           couponCode,
+          customer: {
+            phone: customer?.phone || '',
+            email: customer?.email || '',
+          },
         },
         { timeout: 2500 }
       )
@@ -342,7 +352,7 @@ export const paymentService = {
 
   async createOrderOnServer(checkoutPayload) {
     const res = await axios.post(`${getApiBase()}/orders/checkout`, checkoutPayload, {
-      timeout: 3500,
+      timeout: 15000,
     })
     return res.data
   },

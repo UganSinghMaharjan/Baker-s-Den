@@ -17,6 +17,7 @@ const orderItemSchema = new mongoose.Schema(
 const orderSchema = new mongoose.Schema(
   {
     orderId: { type: String, required: true, unique: true, index: true },
+    trackingId: { type: String, unique: true, sparse: true, index: true },
     idempotencyKey: { type: String, index: true },
     items: { type: [orderItemSchema], required: true },
     customer: {
@@ -52,6 +53,8 @@ const orderSchema = new mongoose.Schema(
       gatewayOrderId: { type: String, default: '' },
       transactionId: { type: String, default: '' },
     },
+    couponCode: { type: String, default: '' },
+    discountAmount: { type: Number, default: 0 },
     coupon: {
       code: { type: String, default: '' },
       discountAmount: { type: Number, default: 0 },

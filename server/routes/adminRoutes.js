@@ -14,7 +14,8 @@ import {
   clearFailedLoginAttempts,
   requireAdmin,
 } from '../middleware/auth.js';
-import { store } from '../data/store.js';
+import { store, withStoreLock } from '../data/store.js';
+import { generateOrderInvoicePdf } from '../services/invoiceService.js';
 
 const router = express.Router();
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
@@ -158,9 +159,24 @@ router.get('/dashboard', (_req, res) => {
         (c) => c.status === 'Pending Quote'
       ).length,
     },
+    dailyCouponSummary: store.getDailyCouponAdminSummary(),
     lowStockProducts,
     recentOrders: orders.slice(0, 6),
   });
+});
+
+// GET /api/admin/daily-coupon
+router.get('/daily-coupon', (_req, res) => {
+  return res.json(store.getDailyCouponAdminSummary());
+});
+
+// POST /api/admin/daily-coupon/regenerate (Allowed only while 0 active redemptions exist)
+router.post('/daily-coupon/regenerate', async (_req, res) => {
+  const result = await withStoreLock(() => store.regenerateTodayDailyCoupon());
+  if (!result.ok) {
+    return res.status(400).json({ message: result.reason });
+  }
+  return res.json(store.getDailyCouponAdminSummary());
 });
 
 // GET /api/admin/orders
@@ -168,8 +184,26 @@ router.get('/orders', (_req, res) => {
   return res.json({ orders: store.getOrders() });
 });
 
+// GET /api/admin/orders/:orderId/invoice (Protected staff PDF invoice download)
+router.get('/orders/:orderId/invoice', async (req, res) => {
+  try {
+    const order = store.getOrderById(req.params.orderId);
+    if (!order) {
+      return res.status(404).json({ message: 'Order not found.' });
+    }
+    const originHeader = req.get('origin') || process.env.CLIENT_ORIGIN || 'http://localhost:5173';
+    const pdfBuffer = await generateOrderInvoicePdf(order, { clientOrigin: originHeader });
+    res.setHeader('Content-Type', 'application/pdf');
+    res.setHeader('Content-Disposition', `attachment; filename="Invoice-${order.orderId}.pdf"`);
+    res.setHeader('Cache-Control', 'no-store');
+    return res.send(pdfBuffer);
+  } catch {
+    return res.status(500).json({ message: 'Could not generate invoice PDF.' });
+  }
+});
+
 // PATCH /api/admin/orders/:orderId/status
-router.patch('/orders/:orderId/status', (req, res) => {
+router.patch('/orders/:orderId/status', async (req, res) => {
   const allowedStatuses = [
     'Placed',
     'Confirmed',
@@ -182,10 +216,8 @@ router.patch('/orders/:orderId/status', (req, res) => {
   if (orderStatus && !allowedStatuses.includes(orderStatus)) {
     return res.status(400).json({ message: 'Invalid order status value.' });
   }
-  const updated = store.updateOrderStatus(
-    req.params.orderId,
-    orderStatus,
-    paymentStatus
+  const updated = await withStoreLock(() =>
+    store.updateOrderStatus(req.params.orderId, orderStatus, paymentStatus)
   );
   if (!updated) {
     return res.status(404).json({ message: 'Order not found.' });

@@ -5,9 +5,11 @@ export default function CouponInput({
   subtotal,
   cartItems = [],
   deliveryMethod = 'delivery',
+  customer = {},
   appliedCoupon,
   onApplyCoupon,
   onRemoveCoupon,
+  inputId = 'checkout-coupon-input',
 }) {
   const [inputCode, setInputCode] = useState(appliedCoupon?.code || '')
   const [feedback, setFeedback] = useState(null)
@@ -20,6 +22,7 @@ export default function CouponInput({
       couponCode: targetCode,
       items: cartItems,
       deliveryMethod,
+      customer,
       fallbackSubtotal: subtotal,
     })
     setIsValidating(false)
@@ -45,7 +48,7 @@ export default function CouponInput({
   return (
     <div className="space-y-2.5">
       <label
-        htmlFor="checkout-coupon-input"
+        htmlFor={inputId}
         className="block text-[11px] font-bold uppercase tracking-wider"
         style={{ color: 'var(--text-muted)' }}
       >
@@ -85,7 +88,7 @@ export default function CouponInput({
         <>
           <div className="flex items-center gap-2">
             <input
-              id="checkout-coupon-input"
+              id={inputId}
               type="text"
               value={inputCode}
               onChange={(e) => {

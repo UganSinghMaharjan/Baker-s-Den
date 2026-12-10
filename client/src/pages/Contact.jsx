@@ -604,93 +604,63 @@ export default function Contact() {
               </div>
             </section>
 
-            {/* 5. MAP PLACEHOLDER WITH GET DIRECTIONS */}
+            {/* 5. NEPAL MAP (BALUWATAR, KATHMANDU) WITH GET DIRECTIONS */}
             <section
               aria-labelledby="map-heading"
               className="atelier-card overflow-hidden"
             >
-              <div
-                className="relative p-6 min-h-[210px] flex flex-col justify-between"
-                style={{
-                  background:
-                    'radial-gradient(circle at 70% 35%, #f8d9c6 0%, #fdece2 55%, #f6dfd1 100%)',
-                }}
-              >
-                {/* Stylized Map Roads & Pin Illustration */}
-                <svg
-                  className="absolute inset-0 w-full h-full opacity-30 pointer-events-none"
-                  viewBox="0 0 400 220"
-                  fill="none"
-                  aria-hidden="true"
-                >
-                  <path
-                    d="M0 60 Q140 90 260 50 T400 80"
-                    stroke="#8c5338"
-                    strokeWidth="6"
+              <div className="relative">
+                {/* Embedded OpenStreetMap focused on Baluwatar, Kathmandu, Nepal */}
+                <div className="relative w-full h-56 sm:h-64 bg-[#f3e3d8] border-b" style={{ borderColor: 'var(--border-card)' }}>
+                  <iframe
+                    title="Baker's Den Atelier Location Map — Baluwatar, Kathmandu, Nepal"
+                    src="https://www.openstreetmap.org/export/embed.html?bbox=85.3245%2C27.7215%2C85.3385%2C27.7345&layer=mapnik&marker=27.7280%2C85.3315"
+                    loading="lazy"
+                    className="w-full h-full border-0"
                   />
-                  <path
-                    d="M60 0 Q110 110 95 220"
-                    stroke="#8c5338"
-                    strokeWidth="4"
-                  />
-                  <path
-                    d="M250 0 Q220 120 270 220"
-                    stroke="#8c5338"
-                    strokeWidth="8"
-                  />
-                  <path
-                    d="M0 165 L400 135"
-                    stroke="#8c5338"
-                    strokeWidth="3"
-                    strokeDasharray="6 6"
-                  />
-                </svg>
-
-                <div className="relative z-10 flex items-center justify-between">
                   <span
-                    className="px-3 py-1 rounded-full text-[10px] font-bold uppercase tracking-wider"
+                    className="absolute top-3 left-3 px-3 py-1 rounded-full text-[10px] font-bold uppercase tracking-wider shadow-xs"
                     style={{
-                      backgroundColor: 'rgba(255, 255, 255, 0.92)',
+                      backgroundColor: 'rgba(255, 255, 255, 0.94)',
                       color: 'var(--accent-brown)',
+                      border: '1px solid var(--border-card)',
                     }}
                   >
-                    Baluwatar, Kathmandu Studio
-                  </span>
-                  <span
-                    className="w-9 h-9 rounded-full flex items-center justify-center text-sm font-bold shadow-md"
-                    style={{
-                      backgroundColor: 'var(--accent-brown)',
-                      color: 'var(--text-on-dark)',
-                    }}
-                    aria-hidden="true"
-                  >
-                    ⌖
+                    Baluwatar, Kathmandu • Nepal
                   </span>
                 </div>
 
-                <div
-                  className="relative z-10 mt-8 p-4 rounded-2xl border"
-                  style={{
-                    backgroundColor: 'rgba(255, 255, 255, 0.94)',
-                    borderColor: 'var(--border-card)',
-                  }}
-                >
-                  <h2
-                    id="map-heading"
-                    className="font-serif-editorial text-lg font-bold mb-0.5"
-                  >
-                    Baker&rsquo;s Den Hearth &amp; Atelier
-                  </h2>
-                  <p className="text-xs mb-3" style={{ color: 'var(--text-secondary)' }}>
-                    {BRAND_CONTACT.address}
-                  </p>
+                <div className="p-5 sm:p-6">
+                  <div className="flex items-start justify-between gap-3 mb-3">
+                    <div>
+                      <h2
+                        id="map-heading"
+                        className="font-serif-editorial text-lg font-bold mb-0.5"
+                      >
+                        Baker&rsquo;s Den Hearth &amp; Atelier
+                      </h2>
+                      <p className="text-xs" style={{ color: 'var(--text-secondary)' }}>
+                        {BRAND_CONTACT.address} • 44600
+                      </p>
+                    </div>
+                    <span
+                      className="w-9 h-9 rounded-full flex items-center justify-center text-sm font-bold shadow-xs shrink-0"
+                      style={{
+                        backgroundColor: 'var(--bg-pill)',
+                        color: 'var(--accent-brown)',
+                      }}
+                      aria-hidden="true"
+                    >
+                      ⌖
+                    </span>
+                  </div>
                   <a
                     href={BRAND_CONTACT.directionsHref}
                     target="_blank"
                     rel="noreferrer"
-                    className="btn-primary-atelier px-4 py-2 text-xs inline-flex items-center justify-center gap-1.5 w-full"
+                    className="btn-primary-atelier px-4 py-2.5 text-xs inline-flex items-center justify-center gap-1.5 w-full"
                   >
-                    <span>Get Directions</span>
+                    <span>Get Directions in Maps</span>
                     <span aria-hidden="true">&rarr;</span>
                   </a>
                 </div>

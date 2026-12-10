@@ -89,7 +89,7 @@ export default function Navbar({ customCartCount }) {
     <>
       <header
         ref={navRef}
-        className={`sticky top-0 z-40 border-b transition-shadow duration-200 ${
+        className={`sticky top-0 z-40 border-b transition-shadow duration-200 print:hidden ${
           isScrolled ? 'shadow-md' : ''
         }`}
         style={{

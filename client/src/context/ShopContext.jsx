@@ -79,17 +79,17 @@ const SAMPLE_PAST_ORDER = {
   ],
   customer: {
     name: 'Clara Montgomery',
-    phone: '+91 98204 44190',
+    phone: '+977 98012 34567',
     email: 'clara.m@designersguild.com',
   },
   delivery: {
     method: 'delivery',
-    addressLine1: '14 Carmichael Road',
-    addressLine2: 'Suite 4B',
-    city: 'Mumbai',
-    area: 'Pedder Road',
-    postalCode: '400026',
-    notes: 'Leave with concierge desk',
+    addressLine1: 'Baluwatar Road',
+    addressLine2: '',
+    city: 'Kathmandu',
+    area: 'Baluwatar',
+    postalCode: '44600',
+    notes: 'Call upon arrival near Baluwatar Chowk',
     date: '2026-11-20',
     slot: 'Morning (09:00 – 12:00)',
   },
@@ -215,13 +215,12 @@ export function ShopProvider({ children }) {
         ? JSON.parse(saved)
         : {
             name: 'Clara Montgomery',
-            phone: '+91 98204 44190',
+            phone: '+977 98012 34567',
             email: 'clara.m@designersguild.com',
-            addressLine1: '14 Carmichael Road',
-            addressLine2: 'Suite 4B',
-            city: 'Mumbai',
-            area: 'Pedder Road',
-            postalCode: '400026',
+            addressLine1: 'Baluwatar Road',
+            city: 'Kathmandu',
+            area: 'Baluwatar',
+            postalCode: '44600',
           }
     } catch {
       return null

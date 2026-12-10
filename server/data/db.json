@@ -348,6 +348,461 @@
   ],
   "orders": [
     {
+      "orderId": "BD-20260021",
+      "trackingId": "TRK-89PB75",
+      "idempotencyKey": "idem-1796893280946-cveyoh",
+      "items": [
+        {
+          "id": "prod-5",
+          "name": "Cultured Butter Artisan Croissant",
+          "category": "Pastries",
+          "weight": "95g (Single)",
+          "image": "/products/classic-butter-croissant.jpg",
+          "price": 240,
+          "quantity": 1,
+          "lineTotal": 240
+        },
+        {
+          "id": "prod-1",
+          "name": "Valrhona Belgian Truffle Cake",
+          "category": "Cakes",
+          "weight": "650g (Serves 6–8)",
+          "image": "/products/belgian-truffle-cake.jpg",
+          "price": 1650,
+          "quantity": 1,
+          "lineTotal": 1650
+        }
+      ],
+      "customer": {
+        "name": "panda",
+        "phone": "+977 98012 34562",
+        "email": "plara.m@designersguild.com"
+      },
+      "delivery": {
+        "method": "delivery",
+        "addressLine1": "Baluwatar Road",
+        "addressLine2": "",
+        "city": "Kathmandu",
+        "area": "Baluwatar",
+        "postalCode": "44600",
+        "notes": "",
+        "date": "2026-12-11",
+        "slot": "Morning (09:00 – 12:00)"
+      },
+      "gift": {
+        "isGift": false,
+        "recipientName": "",
+        "message": "",
+        "hidePrices": false
+      },
+      "payment": {
+        "method": "cod",
+        "provider": "cod",
+        "status": "Pay at Handover",
+        "gatewayOrderId": "",
+        "transactionId": "COD-BD-20260021"
+      },
+      "couponCode": "BAKE-3W8X",
+      "discountAmount": 189,
+      "coupon": {
+        "code": "BAKE-3W8X",
+        "discountAmount": 189
+      },
+      "totals": {
+        "subtotal": 1890,
+        "deliveryFee": 0,
+        "discount": 189,
+        "tax": 85,
+        "grandTotal": 1786
+      },
+      "orderStatus": "Confirmed",
+      "statusHistory": [
+        {
+          "status": "Placed",
+          "timestamp": "2026-12-10T09:01:59.829Z",
+          "note": "Order received at Baker’s Den Atelier."
+        },
+        {
+          "status": "Confirmed",
+          "timestamp": "2026-12-10T09:01:59.829Z",
+          "note": "Confirmed for Cash on Delivery / Pay at Pickup."
+        }
+      ],
+      "createdAt": "2026-12-10T09:01:59.829Z"
+    },
+    {
+      "orderId": "BD-20260020",
+      "trackingId": "TRK-TM6PRM",
+      "idempotencyKey": "idem-1796892558533-vc7ren",
+      "items": [
+        {
+          "id": "prod-1",
+          "name": "Valrhona Belgian Truffle Cake",
+          "category": "Cakes",
+          "weight": "650g (Serves 6–8)",
+          "image": "/products/belgian-truffle-cake.jpg",
+          "price": 1650,
+          "quantity": 1,
+          "lineTotal": 1650
+        },
+        {
+          "id": "prod-5",
+          "name": "Cultured Butter Artisan Croissant",
+          "category": "Pastries",
+          "weight": "95g (Single)",
+          "image": "/products/classic-butter-croissant.jpg",
+          "price": 240,
+          "quantity": 1,
+          "lineTotal": 240
+        }
+      ],
+      "customer": {
+        "name": "Nikita Singh Maharjan",
+        "phone": "9803389704",
+        "email": "nikitamaharjan9@gmail.com"
+      },
+      "delivery": {
+        "method": "delivery",
+        "addressLine1": "patan dhoka",
+        "addressLine2": "",
+        "city": "Mumbai",
+        "area": "Pedder Road",
+        "postalCode": "400026",
+        "notes": "",
+        "date": "2026-12-11",
+        "slot": "Morning (09:00 – 12:00)"
+      },
+      "gift": {
+        "isGift": false,
+        "recipientName": "",
+        "message": "",
+        "hidePrices": false
+      },
+      "payment": {
+        "method": "cod",
+        "provider": "cod",
+        "status": "Pay at Handover",
+        "gatewayOrderId": "",
+        "transactionId": "COD-BD-20260020"
+      },
+      "couponCode": "BAKE-3W8X",
+      "discountAmount": 189,
+      "coupon": {
+        "code": "BAKE-3W8X",
+        "discountAmount": 189
+      },
+      "totals": {
+        "subtotal": 1890,
+        "deliveryFee": 0,
+        "discount": 189,
+        "tax": 85,
+        "grandTotal": 1786
+      },
+      "orderStatus": "Delivered",
+      "statusHistory": [
+        {
+          "status": "Placed",
+          "timestamp": "2026-12-10T08:50:29.661Z",
+          "note": "Order received at Baker’s Den Atelier."
+        },
+        {
+          "status": "Confirmed",
+          "timestamp": "2026-12-10T08:50:29.661Z",
+          "note": "Confirmed for Cash on Delivery / Pay at Pickup."
+        },
+        {
+          "status": "Delivered",
+          "timestamp": "2026-12-10T09:00:34.072Z",
+          "note": "Status updated to \"Delivered\" by Baker's Den staff."
+        }
+      ],
+      "createdAt": "2026-12-10T08:50:29.661Z"
+    },
+    {
+      "orderId": "BD-20260019",
+      "trackingId": "TRK-T8DMA9",
+      "idempotencyKey": "idem-1796892263865-e1d6a1",
+      "items": [
+        {
+          "id": "prod-1",
+          "name": "Valrhona Belgian Truffle Cake",
+          "category": "Cakes",
+          "weight": "650g (Serves 6–8)",
+          "image": "/products/belgian-truffle-cake.jpg",
+          "price": 1650,
+          "quantity": 1,
+          "lineTotal": 1650
+        }
+      ],
+      "customer": {
+        "name": "Ugan Singh Maharjan",
+        "phone": "9803389703",
+        "email": "uganmaharjan9@gmail.com"
+      },
+      "delivery": {
+        "method": "delivery",
+        "addressLine1": "patan dhoka",
+        "addressLine2": "",
+        "city": "Mumbai",
+        "area": "Pedder Road",
+        "postalCode": "400026",
+        "notes": "",
+        "date": "2026-12-11",
+        "slot": "Morning (09:00 – 12:00)"
+      },
+      "gift": {
+        "isGift": false,
+        "recipientName": "",
+        "message": "",
+        "hidePrices": false
+      },
+      "payment": {
+        "method": "cod",
+        "provider": "cod",
+        "status": "Pay at Handover",
+        "gatewayOrderId": "",
+        "transactionId": "COD-BD-20260019"
+      },
+      "couponCode": "BAKE-3W8X",
+      "discountAmount": 165,
+      "coupon": {
+        "code": "BAKE-3W8X",
+        "discountAmount": 165
+      },
+      "totals": {
+        "subtotal": 1650,
+        "deliveryFee": 0,
+        "discount": 165,
+        "tax": 74,
+        "grandTotal": 1559
+      },
+      "orderStatus": "Delivered",
+      "statusHistory": [
+        {
+          "status": "Placed",
+          "timestamp": "2026-12-10T08:44:40.400Z",
+          "note": "Order received at Baker’s Den Atelier."
+        },
+        {
+          "status": "Confirmed",
+          "timestamp": "2026-12-10T08:44:40.400Z",
+          "note": "Confirmed for Cash on Delivery / Pay at Pickup."
+        },
+        {
+          "status": "Baking",
+          "timestamp": "2026-12-10T08:46:29.220Z",
+          "note": "Status updated to \"Baking\" by Baker's Den staff."
+        },
+        {
+          "status": "Delivered",
+          "timestamp": "2026-12-10T08:49:09.317Z",
+          "note": "Status updated to \"Delivered\" by Baker's Den staff."
+        }
+      ],
+      "createdAt": "2026-12-10T08:44:40.400Z"
+    },
+    {
+      "orderId": "BD-20260018",
+      "idempotencyKey": "idem-1796890521816-x8afqc",
+      "items": [
+        {
+          "id": "prod-1",
+          "name": "Valrhona Belgian Truffle Cake",
+          "category": "Cakes",
+          "weight": "650g (Serves 6–8)",
+          "image": "/products/belgian-truffle-cake.jpg",
+          "price": 1650,
+          "quantity": 1,
+          "lineTotal": 1650
+        },
+        {
+          "id": "prod-5",
+          "name": "Cultured Butter Artisan Croissant",
+          "category": "Pastries",
+          "weight": "95g (Single)",
+          "image": "/products/classic-butter-croissant.jpg",
+          "price": 240,
+          "quantity": 1,
+          "lineTotal": 240
+        }
+      ],
+      "customer": {
+        "name": "Ugan Singh Maharjan",
+        "phone": "9803389703",
+        "email": "uganmaharjan9@gmail.com"
+      },
+      "delivery": {
+        "method": "delivery",
+        "addressLine1": "patan dhoka",
+        "addressLine2": "",
+        "city": "Kathmandu",
+        "area": "Baluwatar",
+        "postalCode": "44600",
+        "notes": "",
+        "date": "2026-12-11",
+        "slot": "Morning (09:00 – 12:00)"
+      },
+      "gift": {
+        "isGift": false,
+        "recipientName": "",
+        "message": "",
+        "hidePrices": false
+      },
+      "payment": {
+        "method": "cod",
+        "provider": "cod",
+        "status": "Paid",
+        "gatewayOrderId": "",
+        "transactionId": "COD-BD-20260018"
+      },
+      "couponCode": "BAKE-3W8X",
+      "discountAmount": 189,
+      "coupon": {
+        "code": "BAKE-3W8X",
+        "discountAmount": 189
+      },
+      "totals": {
+        "subtotal": 1890,
+        "deliveryFee": 0,
+        "discount": 189,
+        "tax": 85,
+        "grandTotal": 1786
+      },
+      "orderStatus": "Delivered",
+      "statusHistory": [
+        {
+          "status": "Placed",
+          "timestamp": "2026-12-10T08:16:02.605Z",
+          "note": "Order received at Baker’s Den Atelier."
+        },
+        {
+          "status": "Confirmed",
+          "timestamp": "2026-12-10T08:16:02.605Z",
+          "note": "Confirmed for Cash on Delivery / Pay at Pickup."
+        },
+        {
+          "status": "Cancelled",
+          "timestamp": "2026-12-10T08:21:03.249Z",
+          "note": "Status updated to \"Cancelled\" by Baker's Den staff."
+        },
+        {
+          "status": "Confirmed",
+          "timestamp": "2026-12-10T08:21:07.545Z",
+          "note": "Status updated to \"Confirmed\" by Baker's Den staff."
+        },
+        {
+          "status": "Out for Delivery",
+          "timestamp": "2026-12-10T08:24:14.770Z",
+          "note": "Status updated to \"Out for Delivery\" by Baker's Den staff."
+        },
+        {
+          "status": "Delivered",
+          "timestamp": "2026-12-10T08:24:26.887Z",
+          "note": "Status updated to \"Delivered\" by Baker's Den staff."
+        }
+      ],
+      "createdAt": "2026-12-10T08:16:02.605Z",
+      "trackingId": "TRK-Q47PW2"
+    },
+    {
+      "orderId": "BD-20260017",
+      "idempotencyKey": "idem-1796890058882-mhtvr4",
+      "items": [
+        {
+          "id": "prod-1",
+          "name": "Valrhona Belgian Truffle Cake",
+          "category": "Cakes",
+          "weight": "650g (Serves 6–8)",
+          "image": "/products/belgian-truffle-cake.jpg",
+          "price": 1650,
+          "quantity": 2,
+          "lineTotal": 3300
+        },
+        {
+          "id": "prod-5",
+          "name": "Cultured Butter Artisan Croissant",
+          "category": "Pastries",
+          "weight": "95g (Single)",
+          "image": "/products/classic-butter-croissant.jpg",
+          "price": 240,
+          "quantity": 2,
+          "lineTotal": 480
+        },
+        {
+          "id": "prod-7",
+          "name": "Fleur de Sel Dark Chocolate Chunk Cookies",
+          "category": "Cookies",
+          "weight": "360g (Box of 6)",
+          "image": "/products/sea-salt-choco-cookie.jpg",
+          "price": 580,
+          "quantity": 1,
+          "lineTotal": 580
+        }
+      ],
+      "customer": {
+        "name": "Clara Montgomery",
+        "phone": "+977 98204 44190",
+        "email": "clara.m@designersguild.com"
+      },
+      "delivery": {
+        "method": "pickup",
+        "addressLine1": "Baluwatar Road",
+        "addressLine2": "",
+        "city": "Kathmandu",
+        "area": "Baluwatar",
+        "postalCode": "44600",
+        "notes": "",
+        "date": "2026-12-11",
+        "slot": "Morning (09:00 – 12:00)"
+      },
+      "gift": {
+        "isGift": false,
+        "recipientName": "",
+        "message": "",
+        "hidePrices": false
+      },
+      "payment": {
+        "method": "cod",
+        "provider": "cod",
+        "status": "Paid",
+        "gatewayOrderId": "",
+        "transactionId": "COD-BD-20260017"
+      },
+      "couponCode": "BAKE-3W8X",
+      "discountAmount": 436,
+      "coupon": {
+        "code": "BAKE-3W8X",
+        "discountAmount": 436
+      },
+      "totals": {
+        "subtotal": 4360,
+        "deliveryFee": 0,
+        "discount": 436,
+        "tax": 196,
+        "grandTotal": 4120
+      },
+      "orderStatus": "Delivered",
+      "statusHistory": [
+        {
+          "status": "Placed",
+          "timestamp": "2026-12-10T08:08:28.151Z",
+          "note": "Order received at Baker’s Den Atelier."
+        },
+        {
+          "status": "Confirmed",
+          "timestamp": "2026-12-10T08:08:28.151Z",
+          "note": "Confirmed for Cash on Delivery / Pay at Pickup."
+        },
+        {
+          "status": "Delivered",
+          "timestamp": "2026-12-10T08:24:52.165Z",
+          "note": "Status updated to \"Delivered\" by Baker's Den staff."
+        }
+      ],
+      "createdAt": "2026-12-10T08:08:28.151Z",
+      "trackingId": "TRK-MB2XZB"
+    },
+    {
       "orderId": "BD-20260016",
       "idempotencyKey": "idem-1795592461516-sbeavu",
       "items": [
@@ -374,16 +829,16 @@
       ],
       "customer": {
         "name": "Clara Montgomery",
-        "phone": "+91 98204 44190",
+        "phone": "+977 98204 44190",
         "email": "clara.m@designersguild.com"
       },
       "delivery": {
         "method": "delivery",
-        "addressLine1": "14 Carmichael Road",
-        "addressLine2": "Suite 4B",
-        "city": "Mumbai",
-        "area": "Pedder Road",
-        "postalCode": "400026",
+        "addressLine1": "Baluwatar Road",
+        "addressLine2": "",
+        "city": "Kathmandu",
+        "area": "Baluwatar",
+        "postalCode": "44600",
         "notes": "",
         "date": "2026-11-26",
         "slot": "Afternoon (13:00 – 16:00)"
@@ -397,7 +852,7 @@
       "payment": {
         "method": "cod",
         "provider": "cod",
-        "status": "Pay at Handover",
+        "status": "Paid",
         "gatewayOrderId": "",
         "transactionId": "COD-BD-20260016"
       },
@@ -412,7 +867,7 @@
         "tax": 112,
         "grandTotal": 2342
       },
-      "orderStatus": "Confirmed",
+      "orderStatus": "Delivered",
       "statusHistory": [
         {
           "status": "Placed",
@@ -423,9 +878,15 @@
           "status": "Confirmed",
           "timestamp": "2026-11-25T07:45:14.387Z",
           "note": "Confirmed for Cash on Delivery / Pay at Pickup."
+        },
+        {
+          "status": "Delivered",
+          "timestamp": "2026-12-10T08:24:50.849Z",
+          "note": "Status updated to \"Delivered\" by Baker's Den staff."
         }
       ],
-      "createdAt": "2026-11-25T07:45:14.388Z"
+      "createdAt": "2026-11-25T07:45:14.388Z",
+      "trackingId": "TRK-4EDD9V"
     },
     {
       "orderId": "BD-20260008",
@@ -454,16 +915,16 @@
       ],
       "customer": {
         "name": "Clara Montgomery",
-        "phone": "+91 98204 44190",
+        "phone": "+977 98204 44190",
         "email": "clara.m@designersguild.com"
       },
       "delivery": {
         "method": "delivery",
-        "addressLine1": "14 Carmichael Road",
-        "addressLine2": "Suite 4B",
-        "city": "Mumbai",
-        "area": "Pedder Road",
-        "postalCode": "400026",
+        "addressLine1": "Baluwatar Road",
+        "addressLine2": "",
+        "city": "Kathmandu",
+        "area": "Baluwatar",
+        "postalCode": "44600",
         "notes": "Leave with concierge desk",
         "date": "2026-11-26",
         "slot": "Morning (09:00 – 12:00)"
@@ -491,7 +952,7 @@
         "tax": 117,
         "grandTotal": 2447
       },
-      "orderStatus": "Out for Delivery",
+      "orderStatus": "Delivered",
       "statusHistory": [
         {
           "status": "Placed",
@@ -512,8 +973,14 @@
           "status": "Out for Delivery",
           "timestamp": "2026-11-25T07:21:14.934Z",
           "note": "Status updated to \"Out for Delivery\" by Baker's Den staff."
+        },
+        {
+          "status": "Delivered",
+          "timestamp": "2026-12-10T08:24:49.557Z",
+          "note": "Status updated to \"Delivered\" by Baker's Den staff."
         }
-      ]
+      ],
+      "trackingId": "TRK-33R65Q"
     },
     {
       "orderId": "BD-20260011",
@@ -532,16 +999,16 @@
       ],
       "customer": {
         "name": "Rohan Kapoor",
-        "phone": "+91 98112 33490",
+        "phone": "+977 98112 33490",
         "email": "rohan.k@ateliermail.in"
       },
       "delivery": {
         "method": "pickup",
         "addressLine1": "",
         "addressLine2": "",
-        "city": "Mumbai",
-        "area": "Pedder Road",
-        "postalCode": "400026",
+        "city": "Kathmandu",
+        "area": "Baluwatar",
+        "postalCode": "44600",
         "notes": "",
         "date": "2026-11-26",
         "slot": "Afternoon (13:00 – 16:00)"
@@ -555,7 +1022,7 @@
       "payment": {
         "method": "cod",
         "provider": "cod",
-        "status": "Pay at Handover",
+        "status": "Paid",
         "transactionId": "COD-BD-20260011"
       },
       "coupon": {
@@ -569,7 +1036,7 @@
         "tax": 83,
         "grandTotal": 1733
       },
-      "orderStatus": "Confirmed",
+      "orderStatus": "Delivered",
       "statusHistory": [
         {
           "status": "Placed",
@@ -580,8 +1047,14 @@
           "status": "Confirmed",
           "timestamp": "2026-11-25T06:13:19.757Z",
           "note": "Confirmed for Studio Pickup."
+        },
+        {
+          "status": "Delivered",
+          "timestamp": "2026-12-10T08:24:48.176Z",
+          "note": "Status updated to \"Delivered\" by Baker's Den staff."
         }
-      ]
+      ],
+      "trackingId": "TRK-ZAB55R"
     }
   ],
   "customOrders": [
@@ -608,9 +1081,9 @@
       },
       "customer": {
         "name": "Clara Montgomery",
-        "phone": "+91 98204 44190",
+        "phone": "+977 98204 44190",
         "email": "clara.m@designersguild.com",
-        "address": "14 Carmichael Road, Pedder Road, Mumbai 400026",
+        "address": "Baluwatar, Kathmandu 44600",
         "note": "",
         "preferredChannel": "whatsapp"
       },
@@ -643,9 +1116,9 @@
       },
       "customer": {
         "name": "Ananya Singhania",
-        "phone": "+91 98201 77420",
-        "email": "ananya.s@mumbaiart.org",
-        "address": "14 Carmichael Road, Pedder Road, Mumbai 400026",
+        "phone": "+977 98201 77420",
+        "email": "ananya.s@kathmanduart.org",
+        "address": "Baluwatar, Kathmandu 44600",
         "note": "Blush rose piping along the base edge, strictly eggless.",
         "preferredChannel": "whatsapp"
       },
@@ -656,26 +1129,108 @@
   ],
   "messages": [
     {
+      "id": "MSG-1796890029730",
+      "enquiryId": "ENQ-14067",
+      "name": "Ugan Maharjan",
+      "phone": "9803389703",
+      "email": "uganmaharjan9@gmail.com",
+      "subject": "General Question",
+      "message": "what are you cakes made of and is it fresh?",
+      "isRead": true,
+      "createdAt": "2026-12-10T08:07:09.730Z"
+    },
+    {
       "id": "MSG-1001",
       "enquiryId": "ENQ-48201",
       "name": "Devika Sharma",
-      "phone": "+91 98330 11223",
+      "phone": "+977 98330 11223",
       "email": "devika.sharma@weddinghouse.in",
       "subject": "Bulk/Event Order",
       "message": "We are hosting a 60-guest wedding brunch in December and would love 60 mini almond frangipane tarts and a 2-tier pistachio entremet.",
-      "isRead": false,
+      "isRead": true,
       "createdAt": "2026-11-25T07:11:39.757Z"
     },
     {
       "id": "MSG-1002",
       "enquiryId": "ENQ-48202",
       "name": "Siddharth Rao",
-      "phone": "+91 98209 55110",
+      "phone": "+977 98209 55110",
       "email": "siddharth.rao@studio.co",
       "subject": "General Question",
       "message": "Do you reserve country sourdough boules for 11:00 AM Saturday pickup if paid in advance?",
-      "isRead": true,
+      "isRead": false,
       "createdAt": "2026-11-24T07:11:39.757Z"
+    }
+  ],
+  "coupons": [
+    {
+      "id": "cpn-2026-12-10-b83c6a",
+      "code": "BAKE-3W8X",
+      "date": "2026-12-10",
+      "discountType": "percent",
+      "discountValue": 10,
+      "maxDiscount": null,
+      "usageLimit": 4,
+      "createdAt": "2026-12-10T08:05:10.323Z",
+      "expiresAt": "2026-12-10T18:14:59.999Z"
+    }
+  ],
+  "couponRedemptions": [
+    {
+      "id": "red-1796893319827-e9b4d8",
+      "couponId": "cpn-2026-12-10-b83c6a",
+      "orderId": "BD-20260021",
+      "customerKey": "p:9801234562|e:plara.m@designersguild.com",
+      "normalizedPhone": "9801234562",
+      "normalizedEmail": "plara.m@designersguild.com",
+      "status": "confirmed",
+      "createdAt": "2026-12-10T09:01:59.827Z",
+      "updatedAt": "2026-12-10T09:01:59.827Z"
+    },
+    {
+      "id": "red-1796892629661-065c00",
+      "couponId": "cpn-2026-12-10-b83c6a",
+      "orderId": "BD-20260020",
+      "customerKey": "p:9803389704|e:nikitamaharjan9@gmail.com",
+      "normalizedPhone": "9803389704",
+      "normalizedEmail": "nikitamaharjan9@gmail.com",
+      "status": "confirmed",
+      "createdAt": "2026-12-10T08:50:29.661Z",
+      "updatedAt": "2026-12-10T08:50:29.661Z"
+    },
+    {
+      "id": "red-1796892280397-b4be04",
+      "couponId": "cpn-2026-12-10-b83c6a",
+      "orderId": "BD-20260019",
+      "customerKey": "p:9803389703|e:uganmaharjan9@gmail.com",
+      "normalizedPhone": "9803389703",
+      "normalizedEmail": "uganmaharjan9@gmail.com",
+      "status": "confirmed",
+      "createdAt": "2026-12-10T08:44:40.398Z",
+      "updatedAt": "2026-12-10T08:44:40.398Z"
+    },
+    {
+      "id": "red-1796890562588-9bfd64",
+      "couponId": "cpn-2026-12-10-b83c6a",
+      "orderId": "BD-20260018",
+      "customerKey": "p:9803389703|e:uganmaharjan9@gmail.com",
+      "normalizedPhone": "9803389703",
+      "normalizedEmail": "uganmaharjan9@gmail.com",
+      "status": "released",
+      "createdAt": "2026-12-10T08:16:02.589Z",
+      "updatedAt": "2026-12-10T08:21:03.249Z",
+      "releaseReason": "Order cancelled by staff"
+    },
+    {
+      "id": "red-1796890108149-1aa35a",
+      "couponId": "cpn-2026-12-10-b83c6a",
+      "orderId": "BD-20260017",
+      "customerKey": "p:9820444190|e:clara.m@designersguild.com",
+      "normalizedPhone": "9820444190",
+      "normalizedEmail": "clara.m@designersguild.com",
+      "status": "confirmed",
+      "createdAt": "2026-12-10T08:08:28.149Z",
+      "updatedAt": "2026-12-10T08:08:28.149Z"
     }
   ],
   "shopFreshConfig": {
@@ -694,5 +1249,5 @@
     "bottomBannerSubtitle": "Design your celebration centerpiece from scratch—choose round, heart Lambeth, or banquet rectangle silhouettes, heirloom sponges, botanical compotes, and hand-piped inscriptions.",
     "bottomBannerCtaText": "Build Your Custom Cake"
   },
-  "orderSequence": 20260016
+  "orderSequence": 20260021
 }

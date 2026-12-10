@@ -102,6 +102,8 @@ function AppShell() {
         <Route path="/checkout" element={<Checkout />} />
         <Route path="/order-success/:orderId" element={<OrderSuccess />} />
         <Route path="/orders" element={<Orders />} />
+        <Route path="/track" element={<TrackOrder />} />
+        <Route path="/track/:orderId" element={<TrackOrder />} />
         <Route path="/track-order" element={<TrackOrder />} />
 
         {/* Staff-Only Admin Routes (Own Layout, No Customer Navbar/Footer) */}

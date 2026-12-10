@@ -6,9 +6,9 @@ export const BRAND_CONTACT = {
     'https://wa.me/97714511886?text=Hello%20Baker%27s%20Den%20Atelier!%20I%20have%20an%20enquiry.',
   email: 'concierge@bakersden.atelier',
   emailHref: 'mailto:concierge@bakersden.atelier',
-  address: 'Baluwatar, Kathmandu',
+  address: 'Baluwatar, Kathmandu, Nepal',
   directionsHref:
-    'https://www.google.com/maps/search/?api=1&query=Baluwatar+Kathmandu',
+    'https://www.google.com/maps/search/?api=1&query=Baluwatar+Kathmandu+Nepal',
 }
 
 export const ABOUT_VALUES = [

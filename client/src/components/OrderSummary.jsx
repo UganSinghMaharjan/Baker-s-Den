@@ -6,6 +6,7 @@ import CouponInput from './CouponInput'
 export default function OrderSummary({
   pricing,
   deliveryMethod,
+  customer = {},
   onApplyCoupon,
   onRemoveCoupon,
   onRemoveOutOfStockItem,
@@ -147,6 +148,7 @@ export default function OrderSummary({
             subtotal={totals.subtotal}
             cartItems={lineItems}
             deliveryMethod={deliveryMethod}
+            customer={customer}
             appliedCoupon={appliedCoupon}
             onApplyCoupon={onApplyCoupon}
             onRemoveCoupon={onRemoveCoupon}

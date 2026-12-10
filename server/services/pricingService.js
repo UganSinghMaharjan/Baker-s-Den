@@ -1,4 +1,5 @@
-import { store } from '../data/store.js';
+import { store, getNptDateString } from '../data/store.js';
+import { DAILY_COUPON_CONFIG } from '../config/dailyCouponConfig.js';
 
 export const FREE_DELIVERY_THRESHOLD = 1500;
 export const STANDARD_DELIVERY_FEE = 120;
@@ -76,22 +77,113 @@ const CUSTOM_EXTERIORS = [
   { id: 'rose-petal', name: 'Rose Petal Milk', price: 200 },
 ];
 
+function computeCouponDiscount({ type, value, maxDiscount }, subtotal) {
+  let discount = 0;
+  if (type === 'flat' || type === 'fixed') {
+    discount = Number(value) || 0;
+  } else if (type === 'percent') {
+    discount = Math.round((subtotal * (Number(value) || 0)) / 100);
+    if (maxDiscount !== null && maxDiscount !== undefined && Number(maxDiscount) > 0) {
+      discount = Math.min(discount, Number(maxDiscount));
+    }
+  }
+  return Math.max(0, Math.min(discount, subtotal));
+}
+
 /**
- * Validates a coupon code against an authoritative server-computed subtotal.
+ * Validates either a static promo coupon OR today's generated Daily Coupon
+ * using Asia/Kathmandu timezone, slot availability, and per-customer limit.
  */
-export function validateServerCoupon(rawCode, subtotal) {
-  const code = String(rawCode || '').trim().toUpperCase();
+export function validateServerCoupon(rawCode, subtotal, options = {}) {
+  const { customer = {}, excludeOrderId = '' } = options;
+  const code = String(rawCode || '').trim().toUpperCase().slice(0, 32);
   if (!code) {
     return { valid: false, code: '', discount: 0, error: 'Please enter a coupon code.' };
   }
 
+  // Ensure today's daily coupon exists lazily and expired reservations are freed
+  const todayCoupon = store.getOrCreateDailyCoupon();
+  const todayNpt = getNptDateString();
+
+  // 1. Check Today's Daily Coupon match
+  if (code === todayCoupon.code.toUpperCase()) {
+    const isExpired =
+      todayCoupon.date !== todayNpt || Date.now() > new Date(todayCoupon.expiresAt).getTime();
+
+    if (isExpired) {
+      return {
+        valid: false,
+        code,
+        discount: 0,
+        error: 'Invalid or expired coupon code.',
+      };
+    }
+
+    if (store.hasCustomerRedeemedCoupon(todayCoupon.id, customer, excludeOrderId)) {
+      return {
+        valid: false,
+        code,
+        discount: 0,
+        error: 'You have already redeemed today’s daily coupon.',
+      };
+    }
+
+    const stats = store.getCouponStats(todayCoupon);
+    if (stats.remaining <= 0) {
+      return {
+        valid: false,
+        code,
+        discount: 0,
+        error: 'All slots for today’s daily coupon have been taken.',
+      };
+    }
+
+    const minSub = Number(DAILY_COUPON_CONFIG.minSubtotal) || 0;
+    if (subtotal < minSub) {
+      return {
+        valid: false,
+        code,
+        discount: 0,
+        error: `Coupon ${code} requires a minimum subtotal of ₹${minSub.toLocaleString('en-IN')}.`,
+      };
+    }
+
+    const discount = computeCouponDiscount(
+      {
+        type: todayCoupon.discountType,
+        value: todayCoupon.discountValue,
+        maxDiscount: todayCoupon.maxDiscount,
+      },
+      subtotal
+    );
+
+    const desc =
+      todayCoupon.discountType === 'fixed'
+        ? `Daily Drop: Flat ₹${todayCoupon.discountValue} off today`
+        : `Daily Drop: ${todayCoupon.discountValue}% off today${
+            todayCoupon.maxDiscount ? ` (up to ₹${todayCoupon.maxDiscount})` : ''
+          }`;
+
+    return {
+      valid: true,
+      isDailyCoupon: true,
+      couponId: todayCoupon.id,
+      code: todayCoupon.code,
+      discount,
+      description: desc,
+      error: null,
+    };
+  }
+
+  // 2. Check static storefront coupons
   const coupon = COUPONS[code];
   if (!coupon) {
+    // Return generic error for wrong OR expired previous-day codes so old codes cannot be enumerated
     return {
       valid: false,
       code,
       discount: 0,
-      error: `Invalid coupon "${code}". Try FRESH10, WELCOME100, or ATELIER15.`,
+      error: 'Invalid or expired coupon code.',
     };
   }
 
@@ -104,17 +196,11 @@ export function validateServerCoupon(rawCode, subtotal) {
     };
   }
 
-  let discount = 0;
-  if (coupon.type === 'flat') {
-    discount = coupon.value;
-  } else if (coupon.type === 'percent') {
-    discount = Math.round((subtotal * coupon.value) / 100);
-    if (coupon.maxDiscount) discount = Math.min(discount, coupon.maxDiscount);
-  }
-  discount = Math.max(0, Math.min(discount, subtotal));
+  const discount = computeCouponDiscount(coupon, subtotal);
 
   return {
     valid: true,
+    isDailyCoupon: false,
     code,
     discount,
     description: coupon.description,
@@ -129,7 +215,8 @@ export function validateServerCoupon(rawCode, subtotal) {
 export function calculateShopOrderPricing(
   rawItems,
   deliveryMethod = 'delivery',
-  rawCouponCode = ''
+  rawCouponCode = '',
+  options = {}
 ) {
   const mergedQuantities = new Map();
   for (const raw of rawItems || []) {
@@ -177,21 +264,23 @@ export function calculateShopOrderPricing(
       : STANDARD_DELIVERY_FEE;
 
   let couponResult = { valid: false, code: '', discount: 0, description: '', error: null };
-  const cleanCoupon = String(rawCouponCode || '').trim().toUpperCase();
+  const cleanCoupon = String(rawCouponCode || '').trim().toUpperCase().slice(0, 32);
   if (cleanCoupon) {
-    couponResult = validateServerCoupon(cleanCoupon, subtotal);
+    couponResult = validateServerCoupon(cleanCoupon, subtotal, options);
   }
 
   const discount = couponResult.valid ? couponResult.discount : 0;
   const taxableAmount = Math.max(0, subtotal - discount);
   const tax = Math.round(taxableAmount * TAX_RATE);
-  const grandTotal = taxableAmount + tax + deliveryFee;
+  const grandTotal = Math.max(0, taxableAmount + tax + deliveryFee);
 
   return {
     outOfStockItems,
     verifiedItems,
     appliedCoupon: couponResult.valid
       ? {
+          isDailyCoupon: Boolean(couponResult.isDailyCoupon),
+          couponId: couponResult.couponId || null,
           code: couponResult.code,
           discount: couponResult.discount,
           description: couponResult.description,

@@ -121,6 +121,63 @@ export function resetAllRateLimits() {
   loginAttemptsByIp.clear();
 }
 
+// Rate limiter for POST /api/coupons/validate (10 attempts per minute per IP)
+const couponAttemptsByIp = new Map();
+const COUPON_MAX_ATTEMPTS = 10;
+const COUPON_WINDOW_MS = 60 * 1000;
+
+export function couponRateLimiter(req, res, next) {
+  const ip = getClientIp(req);
+  const now = Date.now();
+  const entry = couponAttemptsByIp.get(ip);
+
+  if (entry && now - entry.windowStart <= COUPON_WINDOW_MS) {
+    if (entry.count >= COUPON_MAX_ATTEMPTS) {
+      return res.status(429).json({
+        valid: false,
+        code: 'RATE_LIMITED',
+        error: 'Too many coupon attempts. Please wait a minute before trying again.',
+      });
+    }
+    entry.count += 1;
+  } else {
+    couponAttemptsByIp.set(ip, { count: 1, windowStart: now });
+  }
+  next();
+}
+
+export function resetCouponRateLimits() {
+  couponAttemptsByIp.clear();
+}
+
+// Rate limiter for public GET /api/orders/track/:orderId & /invoice (10 requests/min/IP)
+const trackAttemptsByIp = new Map();
+const TRACK_MAX_ATTEMPTS = 10;
+const TRACK_WINDOW_MS = 60 * 1000;
+
+export function trackAndInvoiceRateLimiter(req, res, next) {
+  const ip = getClientIp(req);
+  const now = Date.now();
+  const entry = trackAttemptsByIp.get(ip);
+
+  if (entry && now - entry.windowStart <= TRACK_WINDOW_MS) {
+    if (entry.count >= TRACK_MAX_ATTEMPTS) {
+      return res.status(429).json({
+        code: 'RATE_LIMITED',
+        message: 'Too many order lookup requests. Please wait a minute and try again.',
+      });
+    }
+    entry.count += 1;
+  } else {
+    trackAttemptsByIp.set(ip, { count: 1, windowStart: now });
+  }
+  next();
+}
+
+export function resetTrackRateLimits() {
+  trackAttemptsByIp.clear();
+}
+
 export function requireAdmin(req, res, next) {
   const cookies = parseCookies(req.headers.cookie);
   const token = cookies[ADMIN_COOKIE_NAME];

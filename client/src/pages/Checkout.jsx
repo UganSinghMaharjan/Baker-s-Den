@@ -10,6 +10,7 @@ import {
 import Stepper from '../components/Stepper'
 import OrderSummary from '../components/OrderSummary'
 import PaymentMethodSelector from '../components/PaymentMethodSelector'
+import CouponInput from '../components/CouponInput'
 import Footer from '../components/Footer'
 
 const CHECKOUT_STORAGE_KEY = 'bakersden_checkout_draft'
@@ -100,9 +101,6 @@ export default function Checkout() {
   const [addressLine1, setAddressLine1] = useState(
     initialDraft?.addressLine1 ?? savedProfile?.addressLine1 ?? 'Baluwatar'
   )
-  const [addressLine2, setAddressLine2] = useState(
-    initialDraft?.addressLine2 ?? savedProfile?.addressLine2 ?? ''
-  )
   const [city, setCity] = useState(
     initialDraft?.city ?? savedProfile?.city ?? 'Kathmandu'
   )
@@ -152,7 +150,7 @@ export default function Checkout() {
   const [serverPricing, setServerPricing] = useState(null)
   const pricing = serverPricing || localPricing
 
-  // Sync authoritative prices & coupon discount from server whenever cart, delivery, or coupon changes
+  // Sync authoritative prices & coupon discount from server whenever cart, delivery, coupon, or customer changes
   useEffect(() => {
     if (cartItems.length === 0) return
     let active = true
@@ -161,6 +159,7 @@ export default function Checkout() {
         items: cartItems,
         deliveryMethod,
         couponCode,
+        customer: { phone, email },
         catalogProducts: products,
       })
       .then((quote) => {
@@ -174,7 +173,7 @@ export default function Checkout() {
     return () => {
       active = false
     }
-  }, [cartItems, deliveryMethod, couponCode, products, showToast])
+  }, [cartItems, deliveryMethod, couponCode, phone, email, products, showToast])
 
   // Redirect to /cart if cart is empty (unless we just completed an order)
   useEffect(() => {
@@ -212,7 +211,6 @@ export default function Checkout() {
           saveDetailsForNextTime,
           deliveryMethod,
           addressLine1,
-          addressLine2,
           city,
           area,
           postalCode,
@@ -239,7 +237,6 @@ export default function Checkout() {
     saveDetailsForNextTime,
     deliveryMethod,
     addressLine1,
-    addressLine2,
     city,
     area,
     postalCode,
@@ -294,7 +291,6 @@ export default function Checkout() {
         phone: phone.trim(),
         email: email.trim(),
         addressLine1: addressLine1.trim(),
-        addressLine2: addressLine2.trim(),
         city: city.trim(),
         area: area.trim(),
         postalCode: postalCode.trim(),
@@ -313,7 +309,7 @@ export default function Checkout() {
         nextErr.city = 'Please enter your city.'
       }
       if (!postalCode.trim() || !/^[0-9]{5,6}$/.test(postalCode.trim())) {
-        nextErr.postalCode = 'Please enter a valid 6-digit PIN / postal code.'
+        nextErr.postalCode = 'Please enter a valid 5-digit Nepal postal code (e.g. 44600).'
       }
     }
     if (!deliveryDate || deliveryDate < todayStr) {
@@ -342,7 +338,6 @@ export default function Checkout() {
         phone: phone.trim(),
         email: email.trim(),
         addressLine1: addressLine1.trim(),
-        addressLine2: addressLine2.trim(),
         city: city.trim(),
         area: area.trim(),
         postalCode: postalCode.trim(),
@@ -425,7 +420,6 @@ export default function Checkout() {
       delivery: {
         method: deliveryMethod,
         addressLine1: addressLine1.trim(),
-        addressLine2: addressLine2.trim(),
         city: city.trim(),
         area: area.trim(),
         postalCode: postalCode.trim(),
@@ -452,21 +446,32 @@ export default function Checkout() {
           activeOrder = created.order
           setPendingOrder(activeOrder)
         } catch (serverErr) {
-          if (serverErr.response?.status === 409) {
-            setPaymentError(serverErr.response.data.message)
+          if (serverErr.response) {
+            setPaymentError(
+              serverErr.response.data?.message ||
+                'Unable to place your order on the server. Please try again.'
+            )
             setIsSubmitting(false)
             return
           }
-          if (serverErr.response?.status === 400) {
-            setPaymentError(serverErr.response.data.message)
-            setIsSubmitting(false)
-            return
-          }
-          // Graceful offline fallback for Cash on Delivery
+          // Graceful offline fallback ONLY when the backend server is truly unreachable
           if (paymentMethod === 'cod') {
-            const fallbackId = `BD-2026${Math.floor(1000 + Math.random() * 8999)}`
+            const alphabet = 'ABCDEFGHJKMNPQRSTUVWXYZ23456789'
+            const bytes = new Uint8Array(6)
+            const orderDigits = new Uint8Array(2)
+            window.crypto.getRandomValues(bytes)
+            window.crypto.getRandomValues(orderDigits)
+            let suffix = ''
+            for (let i = 0; i < bytes.length; i += 1) {
+              suffix += alphabet[bytes[i] % alphabet.length]
+            }
+            const seqDigits = String(1000 + ((orderDigits[0] * 256 + orderDigits[1]) % 8999))
+            const fallbackId = `BD-2026${seqDigits}`
+            const fallbackTrackingId = `TRK-${suffix}`
             const offlineOrder = {
               orderId: fallbackId,
+              trackingId: fallbackTrackingId,
+              isOfflineFallback: true,
               createdAt: new Date().toISOString(),
               items: pricing.lineItems,
               customer: checkoutPayload.customer,
@@ -478,6 +483,8 @@ export default function Checkout() {
                 status: 'Pay at Handover',
                 transactionId: `COD-${fallbackId}`,
               },
+              couponCode: pricing.appliedCoupon?.code || '',
+              discountAmount: pricing.totals.discount,
               coupon: {
                 code: pricing.appliedCoupon?.code || '',
                 discountAmount: pricing.totals.discount,
@@ -750,7 +757,7 @@ export default function Checkout() {
                             setErrors((prev) => ({ ...prev, phone: undefined }))
                           }
                         }}
-                        placeholder="+91 98204 44190"
+                        placeholder="+977 98012 34567"
                         className={`atelier-input ${errors.phone ? 'has-error' : ''}`}
                       />
                       {errors.phone && (
@@ -904,59 +911,38 @@ export default function Checkout() {
                 {/* Home Delivery Address Form */}
                 {deliveryMethod === 'delivery' ? (
                   <div className="space-y-4">
-                    <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
-                      <div>
-                        <label
-                          htmlFor="checkout-addr1"
-                          className="block text-[11px] font-semibold mb-1.5"
-                          style={{ color: 'var(--text-secondary)' }}
+                    <div>
+                      <label
+                        htmlFor="checkout-addr1"
+                        className="block text-[11px] font-semibold mb-1.5"
+                        style={{ color: 'var(--text-secondary)' }}
+                      >
+                        Address Line 1 (House / Building / Street) *
+                      </label>
+                      <input
+                        id="checkout-addr1"
+                        name="addressLine1"
+                        type="text"
+                        required
+                        value={addressLine1}
+                        onChange={(e) => {
+                          setAddressLine1(e.target.value)
+                          if (errors.addressLine1) {
+                            setErrors((prev) => ({ ...prev, addressLine1: undefined }))
+                          }
+                        }}
+                        placeholder="Baluwatar, Kathmandu"
+                        className={`atelier-input ${errors.addressLine1 ? 'has-error' : ''}`}
+                      />
+                      {errors.addressLine1 && (
+                        <p
+                          role="alert"
+                          className="text-xs mt-1"
+                          style={{ color: 'var(--error-color)' }}
                         >
-                          Address Line 1 (House / Building / Street) *
-                        </label>
-                        <input
-                          id="checkout-addr1"
-                          name="addressLine1"
-                          type="text"
-                          required
-                          value={addressLine1}
-                          onChange={(e) => {
-                            setAddressLine1(e.target.value)
-                            if (errors.addressLine1) {
-                              setErrors((prev) => ({ ...prev, addressLine1: undefined }))
-                            }
-                          }}
-                          placeholder="14 Carmichael Road"
-                          className={`atelier-input ${errors.addressLine1 ? 'has-error' : ''}`}
-                        />
-                        {errors.addressLine1 && (
-                          <p
-                            role="alert"
-                            className="text-xs mt-1"
-                            style={{ color: 'var(--error-color)' }}
-                          >
-                            {errors.addressLine1}
-                          </p>
-                        )}
-                      </div>
-
-                      <div>
-                        <label
-                          htmlFor="checkout-addr2"
-                          className="block text-[11px] font-semibold mb-1.5"
-                          style={{ color: 'var(--text-secondary)' }}
-                        >
-                          Address Line 2 (Apartment / Suite / Floor)
-                        </label>
-                        <input
-                          id="checkout-addr2"
-                          name="addressLine2"
-                          type="text"
-                          value={addressLine2}
-                          onChange={(e) => setAddressLine2(e.target.value)}
-                          placeholder="Suite 4B (Optional)"
-                          className="atelier-input"
-                        />
-                      </div>
+                          {errors.addressLine1}
+                        </p>
+                      )}
                     </div>
 
                     <div className="grid grid-cols-1 sm:grid-cols-3 gap-4">
@@ -980,7 +966,7 @@ export default function Checkout() {
                               setErrors((prev) => ({ ...prev, city: undefined }))
                             }
                           }}
-                          placeholder="Mumbai"
+                          placeholder="Kathmandu"
                           className={`atelier-input ${errors.city ? 'has-error' : ''}`}
                         />
                         {errors.city && (
@@ -1008,7 +994,7 @@ export default function Checkout() {
                           type="text"
                           value={area}
                           onChange={(e) => setArea(e.target.value)}
-                          placeholder="Pedder Road"
+                          placeholder="Baluwatar / Lazimpat"
                           className="atelier-input"
                         />
                       </div>
@@ -1019,7 +1005,7 @@ export default function Checkout() {
                           className="block text-[11px] font-semibold mb-1.5"
                           style={{ color: 'var(--text-secondary)' }}
                         >
-                          Postal Code (PIN) *
+                          Postal Code *
                         </label>
                         <input
                           id="checkout-postal"
@@ -1033,7 +1019,7 @@ export default function Checkout() {
                               setErrors((prev) => ({ ...prev, postalCode: undefined }))
                             }
                           }}
-                          placeholder="400026"
+                          placeholder="44600"
                           className={`atelier-input ${errors.postalCode ? 'has-error' : ''}`}
                         />
                         {errors.postalCode && (
@@ -1334,6 +1320,26 @@ export default function Checkout() {
                   hasRazorpayKey={Boolean(import.meta.env?.VITE_RAZORPAY_KEY_ID)}
                 />
 
+                {/* Mobile Promo / Daily Coupon Box alongside Payment Method */}
+                <div
+                  className="lg:hidden p-4 sm:p-5 rounded-2xl border"
+                  style={{
+                    backgroundColor: 'var(--bg-subtle)',
+                    borderColor: 'var(--border-card)',
+                  }}
+                >
+                  <CouponInput
+                    inputId="payment-coupon-input"
+                    subtotal={pricing.totals.subtotal}
+                    cartItems={pricing.lineItems}
+                    deliveryMethod={deliveryMethod}
+                    customer={{ phone, email }}
+                    appliedCoupon={pricing.appliedCoupon}
+                    onApplyCoupon={setCouponCode}
+                    onRemoveCoupon={() => setCouponCode('')}
+                  />
+                </div>
+
                 <div className="pt-2 flex items-center justify-between gap-3">
                   <button
                     type="button"
@@ -1431,8 +1437,7 @@ export default function Checkout() {
                       <p className="font-semibold">Baluwatar, Kathmandu</p>
                     ) : (
                       <p className="font-semibold">
-                        {addressLine1}
-                        {addressLine2 ? `, ${addressLine2}` : ''}, {area ? `${area}, ` : ''}
+                        {addressLine1}, {area ? `${area}, ` : ''}
                         {city} {postalCode}
                       </p>
                     )}
@@ -1580,6 +1585,7 @@ export default function Checkout() {
             <OrderSummary
               pricing={pricing}
               deliveryMethod={deliveryMethod}
+              customer={{ phone, email }}
               onApplyCoupon={setCouponCode}
               onRemoveCoupon={() => setCouponCode('')}
               onRemoveOutOfStockItem={removeFromCart}

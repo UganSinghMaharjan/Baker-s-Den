@@ -220,3 +220,23 @@ body {
     }
   }
 }
+
+@media print {
+  @page {
+    size: auto;
+    margin: 8mm;
+  }
+
+  html,
+  body {
+    background-color: #ffffff !important;
+    background-image: none !important;
+    overflow: visible !important;
+  }
+
+  .atelier-card {
+    background-color: #ffffff !important;
+    backdrop-filter: none !important;
+    box-shadow: none !important;
+  }
+}

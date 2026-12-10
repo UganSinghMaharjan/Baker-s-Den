@@ -538,7 +538,7 @@ export default function Home({ onQuantityChange }) {
 
     setSubmittedOrder({
       ...authoritativeOrder,
-      whatsappUrl: `https://wa.me/919820444190?text=${waText}`,
+      whatsappUrl: `https://wa.me/97714511886?text=${waText}`,
       mailtoUrl: `mailto:concierge@bakersden.atelier?subject=${encodeURIComponent(
         `Atelier Cake Quote ${authoritativeOrder.orderId} — ${authoritativeOrder.customer.name}`
       )}&body=${waText}`,
@@ -1607,7 +1607,7 @@ export default function Home({ onQuantityChange }) {
                         setErrors((prev) => ({ ...prev, phone: undefined }))
                       }
                     }}
-                    placeholder="+91 98204 44190"
+                    placeholder="+977 98012 34567"
                     className={`atelier-input ${errors.phone ? 'has-error' : ''}`}
                   />
                   {errors.phone && (
@@ -1669,7 +1669,7 @@ export default function Home({ onQuantityChange }) {
                         setErrors((prev) => ({ ...prev, address: undefined }))
                       }
                     }}
-                    placeholder="Street address, suite, city & PIN"
+                    placeholder="Street, tole, city & postal code (e.g. Baluwatar, Kathmandu 44600)"
                     className={`atelier-input ${errors.address ? 'has-error' : ''}`}
                   />
                   {errors.address && (

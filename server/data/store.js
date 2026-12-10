@@ -1,9 +1,101 @@
 import fs from 'fs';
 import path from 'path';
+import crypto from 'crypto';
 import { fileURLToPath } from 'url';
+import { DAILY_COUPON_CONFIG } from '../config/dailyCouponConfig.js';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const dbFilePath = path.join(__dirname, 'db.json');
+
+// Safe uppercase alphabet excluding look-alike chars (0/O, 1/I/L)
+const SAFE_ALPHABET = 'ABCDEFGHJKMNPQRSTUVWXYZ23456789';
+
+export function normalizeOrderId(raw) {
+  return String(raw || '')
+    .replace(/[\s-]+/g, '')
+    .toUpperCase()
+    .trim();
+}
+
+export function normalizeTrackCode(raw) {
+  const norm = normalizeOrderId(raw);
+  return norm.startsWith('TRK') && norm.length > 6 ? norm.slice(3) : norm;
+}
+
+export function isValidOrderIdFormat(raw) {
+  const str = String(raw || '').trim();
+  if (!/^[A-Za-z0-9\s-]{5,28}$/.test(str)) return false;
+  const norm = normalizeOrderId(str);
+  return /^[A-Z0-9]{6,16}$/.test(norm);
+}
+
+export function isValidTrackIdFormat(raw) {
+  const str = String(raw || '').trim();
+  if (!/^[A-Za-z0-9\s-]{5,24}$/.test(str)) return false;
+  const code = normalizeTrackCode(str);
+  return /^[A-Z0-9]{6,12}$/.test(code);
+}
+
+export function generateCryptoSuffix(len = 8) {
+  let out = '';
+  for (let i = 0; i < len; i += 1) {
+    out += SAFE_ALPHABET[crypto.randomInt(0, SAFE_ALPHABET.length)];
+  }
+  return out;
+}
+
+// In-process async mutex queue to serialize read-check-write coupon reservations
+let storeQueue = Promise.resolve();
+export function withStoreLock(fn) {
+  const run = storeQueue.then(
+    () => fn(),
+    () => fn()
+  );
+  storeQueue = run.catch(() => {});
+  return run;
+}
+
+export function getNptDateString(dateObj = new Date()) {
+  return new Intl.DateTimeFormat('en-CA', {
+    timeZone: DAILY_COUPON_CONFIG.timezone || 'Asia/Kathmandu',
+    year: 'numeric',
+    month: '2-digit',
+    day: '2-digit',
+  }).format(dateObj);
+}
+
+export function getNptBoundsIso(dateStr) {
+  return {
+    startsAt: new Date(`${dateStr}T00:00:00.000+05:45`).toISOString(),
+    expiresAt: new Date(`${dateStr}T23:59:59.999+05:45`).toISOString(),
+  };
+}
+
+export function normalizeCustomerContact(customer = {}) {
+  const rawPhone = String(customer.phone || '').replace(/[^0-9]/g, '');
+  // Match last 10 digits when country prefix (+977 / +91) varies, else cleaned digits
+  const normalizedPhone = rawPhone.length > 10 ? rawPhone.slice(-10) : rawPhone;
+  const normalizedEmail = String(customer.email || '').trim().toLowerCase();
+  const parts = [];
+  if (normalizedPhone) parts.push(`p:${normalizedPhone}`);
+  if (normalizedEmail) parts.push(`e:${normalizedEmail}`);
+  return {
+    normalizedPhone,
+    normalizedEmail,
+    customerKey: parts.join('|') || 'guest',
+  };
+}
+
+function generateReadableCode(existingCodesSet) {
+  const prefix = String(DAILY_COUPON_CONFIG.prefix || 'BAKE').toUpperCase();
+  for (let attempt = 0; attempt < 25; attempt += 1) {
+    const candidate = `${prefix}-${generateCryptoSuffix(4)}`;
+    if (!existingCodesSet.has(candidate)) {
+      return candidate;
+    }
+  }
+  return `${prefix}-${crypto.randomBytes(2).toString('hex').toUpperCase()}`;
+}
 
 const INITIAL_PRODUCTS = [
   {
@@ -356,17 +448,17 @@ const INITIAL_ORDERS = [
     ],
     customer: {
       name: 'Clara Montgomery',
-      phone: '+91 98204 44190',
+      phone: '+977 98012 34567',
       email: 'clara.m@designersguild.com',
     },
     delivery: {
       method: 'delivery',
-      addressLine1: '14 Carmichael Road',
-      addressLine2: 'Suite 4B',
-      city: 'Mumbai',
-      area: 'Pedder Road',
-      postalCode: '400026',
-      notes: 'Leave with concierge desk',
+      addressLine1: 'Baluwatar Road',
+      addressLine2: '',
+      city: 'Kathmandu',
+      area: 'Baluwatar',
+      postalCode: '44600',
+      notes: 'Leave with reception desk',
       date: '2026-11-26',
       slot: 'Morning (09:00 – 12:00)',
     },
@@ -429,16 +521,16 @@ const INITIAL_ORDERS = [
     ],
     customer: {
       name: 'Rohan Kapoor',
-      phone: '+91 98112 33490',
-      email: 'rohan.k@ateliermail.in',
+      phone: '+977 98112 33490',
+      email: 'rohan.k@ateliermail.np',
     },
     delivery: {
       method: 'pickup',
       addressLine1: '',
       addressLine2: '',
-      city: 'Mumbai',
-      area: 'Pedder Road',
-      postalCode: '400026',
+      city: 'Kathmandu',
+      area: 'Baluwatar',
+      postalCode: '44600',
       notes: '',
       date: '2026-11-26',
       slot: 'Afternoon (13:00 – 16:00)',
@@ -497,9 +589,9 @@ const INITIAL_CUSTOM_ORDERS = [
     },
     customer: {
       name: 'Ananya Singhania',
-      phone: '+91 98201 77420',
-      email: 'ananya.s@mumbaiart.org',
-      address: '14 Carmichael Road, Pedder Road, Mumbai 400026',
+      phone: '+977 98201 77420',
+      email: 'ananya.s@kathmanduart.org',
+      address: 'Baluwatar, Kathmandu 44600',
       note: 'Blush rose piping along the base edge, strictly eggless.',
       preferredChannel: 'whatsapp',
     },
@@ -512,8 +604,8 @@ const INITIAL_MESSAGES = [
     id: 'MSG-1001',
     enquiryId: 'ENQ-48201',
     name: 'Devika Sharma',
-    phone: '+91 98330 11223',
-    email: 'devika.sharma@weddinghouse.in',
+    phone: '+977 98330 11223',
+    email: 'devika.sharma@weddinghouse.np',
     subject: 'Bulk/Event Order',
     message:
       'We are hosting a 60-guest wedding brunch in December and would love 60 mini almond frangipane tarts and a 2-tier pistachio entremet.',
@@ -524,7 +616,7 @@ const INITIAL_MESSAGES = [
     id: 'MSG-1002',
     enquiryId: 'ENQ-48202',
     name: 'Siddharth Rao',
-    phone: '+91 98209 55110',
+    phone: '+977 98209 55110',
     email: 'siddharth.rao@studio.co',
     subject: 'General Question',
     message:
@@ -553,6 +645,31 @@ const INITIAL_SHOP_FRESH_CONFIG = {
   bottomBannerCtaText: 'Build Your Custom Cake',
 };
 
+function sanitizeCoupons(list) {
+  if (!Array.isArray(list)) return [];
+  return list.filter(
+    (c) =>
+      c &&
+      typeof c === 'object' &&
+      typeof c.id === 'string' &&
+      typeof c.code === 'string' &&
+      typeof c.date === 'string' &&
+      Number(c.usageLimit) > 0
+  );
+}
+
+function sanitizeRedemptions(list) {
+  if (!Array.isArray(list)) return [];
+  return list.filter(
+    (r) =>
+      r &&
+      typeof r === 'object' &&
+      typeof r.id === 'string' &&
+      typeof r.couponId === 'string' &&
+      ['reserved', 'confirmed', 'released'].includes(r.status)
+  );
+}
+
 function loadStore() {
   if (fs.existsSync(dbFilePath)) {
     try {
@@ -564,6 +681,8 @@ function loadStore() {
           ? parsed.customOrders
           : INITIAL_CUSTOM_ORDERS,
         messages: Array.isArray(parsed.messages) ? parsed.messages : INITIAL_MESSAGES,
+        coupons: sanitizeCoupons(parsed.coupons),
+        couponRedemptions: sanitizeRedemptions(parsed.couponRedemptions),
         shopFreshConfig:
           parsed.shopFreshConfig && typeof parsed.shopFreshConfig === 'object'
             ? { ...INITIAL_SHOP_FRESH_CONFIG, ...parsed.shopFreshConfig }
@@ -571,7 +690,7 @@ function loadStore() {
         orderSequence: Number(parsed.orderSequence) || 20260015,
       };
     } catch {
-      // Fall back to default
+      // Fall back to default if db.json is corrupted
     }
   }
   const initial = {
@@ -579,6 +698,8 @@ function loadStore() {
     orders: INITIAL_ORDERS,
     customOrders: INITIAL_CUSTOM_ORDERS,
     messages: INITIAL_MESSAGES,
+    coupons: [],
+    couponRedemptions: [],
     shopFreshConfig: { ...INITIAL_SHOP_FRESH_CONFIG },
     orderSequence: 20260015,
   };
@@ -589,7 +710,9 @@ function loadStore() {
 function saveStore(data) {
   try {
     fs.mkdirSync(__dirname, { recursive: true });
-    fs.writeFileSync(dbFilePath, JSON.stringify(data, null, 2), 'utf8');
+    const tmpFilePath = `${dbFilePath}.tmp-${process.pid}-${crypto.randomBytes(4).toString('hex')}`;
+    fs.writeFileSync(tmpFilePath, JSON.stringify(data, null, 2), 'utf8');
+    fs.renameSync(tmpFilePath, dbFilePath);
   } catch (err) {
     console.warn('Could not persist db.json:', err.message);
   }
@@ -680,14 +803,57 @@ export const store = {
   },
 
   getOrderById(orderId) {
-    const clean = String(orderId || '').trim().toUpperCase();
-    return state.orders.find((o) => o.orderId.toUpperCase() === clean) || null;
+    if (!isValidOrderIdFormat(orderId)) return null;
+    const targetNorm = normalizeOrderId(orderId);
+    return (
+      state.orders.find((o) => normalizeOrderId(o.orderId) === targetNorm) || null
+    );
+  },
+
+  getOrderByTrackingId(rawTrackId) {
+    if (!isValidTrackIdFormat(rawTrackId)) return null;
+    const targetFull = normalizeOrderId(rawTrackId);
+    const targetCode = normalizeTrackCode(rawTrackId);
+    return (
+      state.orders.find((o) => {
+        if (!o.trackingId) return false;
+        const storedFull = normalizeOrderId(o.trackingId);
+        const storedCode = normalizeTrackCode(o.trackingId);
+        return storedFull === targetFull || storedCode === targetCode;
+      }) || null
+    );
   },
 
   nextOrderId() {
-    state.orderSequence += 1;
-    saveStore(state);
+    const existingNorms = new Set(state.orders.map((o) => normalizeOrderId(o.orderId)));
+    let maxSeq = Number(state.orderSequence) || 20260015;
+    for (const o of state.orders) {
+      const m = String(o.orderId || '').match(/^BD-(\d{6,10})$/i);
+      if (m) {
+        const parsed = Number(m[1]);
+        if (parsed > maxSeq) maxSeq = parsed;
+      }
+    }
+    state.orderSequence = maxSeq + 1;
+    while (existingNorms.has(normalizeOrderId(`BD-${state.orderSequence}`))) {
+      state.orderSequence += 1;
+    }
     return `BD-${state.orderSequence}`;
+  },
+
+  nextTrackingId() {
+    const existingCodes = new Set(
+      state.orders
+        .filter((o) => o.trackingId)
+        .map((o) => normalizeTrackCode(o.trackingId))
+    );
+    for (let attempt = 0; attempt < 25; attempt += 1) {
+      const suffix = generateCryptoSuffix(6);
+      if (!existingCodes.has(suffix)) {
+        return `TRK-${suffix}`;
+      }
+    }
+    return `TRK-${generateCryptoSuffix(7)}`;
   },
 
   saveOrder(orderObj) {
@@ -712,12 +878,290 @@ export const store = {
         timestamp: new Date().toISOString(),
         note: `Status updated to "${newStatus}" by Baker's Den staff.`,
       });
+      if (newStatus === 'Cancelled') {
+        this.releaseCouponRedemptionForOrder(order.orderId, 'Order cancelled by staff');
+      }
     }
     if (paymentStatus && order.payment) {
       order.payment.status = paymentStatus;
+      if (paymentStatus === 'Failed') {
+        this.releaseCouponRedemptionForOrder(order.orderId, 'Payment marked failed');
+      } else if (paymentStatus === 'Paid') {
+        this.confirmCouponRedemptionForOrder(order.orderId);
+      }
     }
     saveStore(state);
     return order;
+  },
+
+  // --- DAILY COUPON PERSISTENCE & REDEMPTIONS ---
+  expireStaleCouponReservations() {
+    const timeoutMs =
+      (Number(DAILY_COUPON_CONFIG.reservationTimeoutMinutes) || 15) * 60 * 1000;
+    const now = Date.now();
+    let changed = false;
+
+    for (const red of state.couponRedemptions) {
+      if (red.status !== 'reserved') continue;
+      const linkedOrder = this.getOrderById(red.orderId);
+      const isPaidOrConfirmed =
+        linkedOrder?.payment?.status === 'Paid' ||
+        linkedOrder?.orderStatus === 'Confirmed' ||
+        linkedOrder?.orderStatus === 'Baking' ||
+        linkedOrder?.orderStatus === 'Out for Delivery' ||
+        linkedOrder?.orderStatus === 'Delivered';
+
+      if (isPaidOrConfirmed) continue;
+
+      const createdMs = new Date(red.createdAt).getTime();
+      const isCancelled = linkedOrder?.orderStatus === 'Cancelled';
+      const isFailed = linkedOrder?.payment?.status === 'Failed';
+      if (isCancelled || isFailed || (!Number.isNaN(createdMs) && now - createdMs >= timeoutMs)) {
+        red.status = 'released';
+        red.updatedAt = new Date().toISOString();
+        red.releaseReason = isCancelled
+          ? 'Order cancelled'
+          : isFailed
+            ? 'Payment failed'
+            : 'Reservation timeout';
+        changed = true;
+      }
+    }
+
+    if (changed) {
+      saveStore(state);
+    }
+    return changed;
+  },
+
+  getOrCreateDailyCoupon(now = new Date()) {
+    this.expireStaleCouponReservations();
+    const todayNpt = getNptDateString(now);
+    const existing = state.coupons.find((c) => c.date === todayNpt);
+    if (existing) return existing;
+
+    const minLim = Math.max(1, Number(DAILY_COUPON_CONFIG.minUsageLimit) || 3);
+    const maxLim = Math.max(minLim, Number(DAILY_COUPON_CONFIG.maxUsageLimit) || 5);
+    const usageLimit = crypto.randomInt(minLim, maxLim + 1);
+    const existingCodes = new Set(state.coupons.map((c) => c.code.toUpperCase()));
+    const code = generateReadableCode(existingCodes);
+    const { expiresAt } = getNptBoundsIso(todayNpt);
+
+    const newCoupon = {
+      id: `cpn-${todayNpt}-${crypto.randomBytes(3).toString('hex')}`,
+      code,
+      date: todayNpt,
+      discountType: DAILY_COUPON_CONFIG.discountType === 'fixed' ? 'fixed' : 'percent',
+      discountValue: Number(DAILY_COUPON_CONFIG.discountValue) || 10,
+      maxDiscount:
+        DAILY_COUPON_CONFIG.maxDiscount !== null &&
+        DAILY_COUPON_CONFIG.maxDiscount !== undefined
+          ? Number(DAILY_COUPON_CONFIG.maxDiscount)
+          : null,
+      usageLimit,
+      createdAt: now.toISOString(),
+      expiresAt,
+    };
+
+    state.coupons.unshift(newCoupon);
+    saveStore(state);
+    return newCoupon;
+  },
+
+  regenerateTodayDailyCoupon(now = new Date()) {
+    this.expireStaleCouponReservations();
+    const todayNpt = getNptDateString(now);
+    let coupon = this.getOrCreateDailyCoupon(now);
+    const activeRedemptions = state.couponRedemptions.filter(
+      (r) => r.couponId === coupon.id && (r.status === 'reserved' || r.status === 'confirmed')
+    );
+
+    if (activeRedemptions.length > 0) {
+      return {
+        ok: false,
+        reason: 'Cannot regenerate today’s coupon because slots have already been reserved or used.',
+      };
+    }
+
+    const existingCodes = new Set(state.coupons.map((c) => c.code.toUpperCase()));
+    const minLim = Math.max(1, Number(DAILY_COUPON_CONFIG.minUsageLimit) || 3);
+    const maxLim = Math.max(minLim, Number(DAILY_COUPON_CONFIG.maxUsageLimit) || 5);
+    const { expiresAt } = getNptBoundsIso(todayNpt);
+
+    const idx = state.coupons.findIndex((c) => c.id === coupon.id);
+    const regenerated = {
+      id: `cpn-${todayNpt}-${crypto.randomBytes(3).toString('hex')}`,
+      code: generateReadableCode(existingCodes),
+      date: todayNpt,
+      discountType: DAILY_COUPON_CONFIG.discountType === 'fixed' ? 'fixed' : 'percent',
+      discountValue: Number(DAILY_COUPON_CONFIG.discountValue) || 10,
+      maxDiscount:
+        DAILY_COUPON_CONFIG.maxDiscount !== null &&
+        DAILY_COUPON_CONFIG.maxDiscount !== undefined
+          ? Number(DAILY_COUPON_CONFIG.maxDiscount)
+          : null,
+      usageLimit: crypto.randomInt(minLim, maxLim + 1),
+      createdAt: now.toISOString(),
+      expiresAt,
+    };
+
+    if (idx > -1) {
+      state.coupons[idx] = regenerated;
+    } else {
+      state.coupons.unshift(regenerated);
+    }
+    saveStore(state);
+    return { ok: true, coupon: regenerated };
+  },
+
+  getCouponByCode(rawCode) {
+    const clean = String(rawCode || '').trim().toUpperCase();
+    if (!clean) return null;
+    return state.coupons.find((c) => c.code.toUpperCase() === clean) || null;
+  },
+
+  getCouponStats(coupon) {
+    this.expireStaleCouponReservations();
+    const todayNpt = getNptDateString();
+    const redemptions = state.couponRedemptions.filter((r) => r.couponId === coupon.id);
+    const confirmedCount = redemptions.filter((r) => r.status === 'confirmed').length;
+    const reservedCount = redemptions.filter((r) => r.status === 'reserved').length;
+    const activeCount = confirmedCount + reservedCount;
+    const remaining = Math.max(0, coupon.usageLimit - activeCount);
+    const isExpired =
+      coupon.date < todayNpt || Date.now() > new Date(coupon.expiresAt).getTime();
+
+    let status = 'Active';
+    if (isExpired) {
+      status = 'Expired';
+    } else if (remaining <= 0) {
+      status = 'Fully Used';
+    }
+
+    return {
+      ...coupon,
+      confirmedCount,
+      reservedCount,
+      usedCount: activeCount,
+      remaining,
+      status,
+    };
+  },
+
+  getDailyCouponAdminSummary() {
+    const todayCoupon = this.getOrCreateDailyCoupon();
+    const sorted = [...state.coupons].sort((a, b) => (a.date < b.date ? 1 : -1));
+    const history = sorted.map((c) => this.getCouponStats(c));
+    return {
+      todayCoupon: this.getCouponStats(todayCoupon),
+      history: history.slice(0, 30),
+    };
+  },
+
+  hasCustomerRedeemedCoupon(couponId, customer = {}, excludeOrderId = '') {
+    this.expireStaleCouponReservations();
+    const { normalizedPhone, normalizedEmail } = normalizeCustomerContact(customer);
+    if (!normalizedPhone && !normalizedEmail) return false;
+
+    return state.couponRedemptions.some((r) => {
+      if (r.couponId !== couponId) return false;
+      if (r.status !== 'reserved' && r.status !== 'confirmed') return false;
+      if (excludeOrderId && r.orderId === excludeOrderId) return false;
+      const phoneMatch = Boolean(normalizedPhone && r.normalizedPhone === normalizedPhone);
+      const emailMatch = Boolean(normalizedEmail && r.normalizedEmail === normalizedEmail);
+      return phoneMatch || emailMatch;
+    });
+  },
+
+  reserveDailyCouponSlot({ couponId, orderId, customer = {}, status = 'reserved' }) {
+    this.expireStaleCouponReservations();
+    const coupon = state.coupons.find((c) => c.id === couponId);
+    if (!coupon) {
+      return { ok: false, error: 'This coupon code is invalid or has expired.' };
+    }
+
+    const todayNpt = getNptDateString();
+    if (coupon.date !== todayNpt || Date.now() > new Date(coupon.expiresAt).getTime()) {
+      return { ok: false, error: 'This coupon code is invalid or has expired.' };
+    }
+
+    const existingForOrder = state.couponRedemptions.find(
+      (r) =>
+        r.couponId === couponId &&
+        r.orderId === orderId &&
+        (r.status === 'reserved' || r.status === 'confirmed')
+    );
+    if (existingForOrder) {
+      if (status === 'confirmed' && existingForOrder.status !== 'confirmed') {
+        existingForOrder.status = 'confirmed';
+        existingForOrder.updatedAt = new Date().toISOString();
+        saveStore(state);
+      }
+      return { ok: true, redemption: existingForOrder };
+    }
+
+    if (this.hasCustomerRedeemedCoupon(couponId, customer, orderId)) {
+      return {
+        ok: false,
+        error: 'You have already redeemed today’s daily coupon on another order.',
+      };
+    }
+
+    const stats = this.getCouponStats(coupon);
+    if (stats.remaining <= 0) {
+      return {
+        ok: false,
+        error: 'All daily coupon slots have been claimed for today.',
+      };
+    }
+
+    const contact = normalizeCustomerContact(customer);
+    const redemption = {
+      id: `red-${Date.now()}-${crypto.randomBytes(3).toString('hex')}`,
+      couponId,
+      orderId,
+      customerKey: contact.customerKey,
+      normalizedPhone: contact.normalizedPhone,
+      normalizedEmail: contact.normalizedEmail,
+      status: status === 'confirmed' ? 'confirmed' : 'reserved',
+      createdAt: new Date().toISOString(),
+      updatedAt: new Date().toISOString(),
+    };
+
+    state.couponRedemptions.unshift(redemption);
+    saveStore(state);
+    return { ok: true, redemption };
+  },
+
+  confirmCouponRedemptionForOrder(orderId) {
+    let changed = false;
+    for (const r of state.couponRedemptions) {
+      if (r.orderId === orderId && r.status === 'reserved') {
+        r.status = 'confirmed';
+        r.updatedAt = new Date().toISOString();
+        changed = true;
+      }
+    }
+    if (changed) saveStore(state);
+    return changed;
+  },
+
+  releaseCouponRedemptionForOrder(orderId, reason = 'Released') {
+    let changed = false;
+    for (const r of state.couponRedemptions) {
+      if (r.orderId === orderId && (r.status === 'reserved' || r.status === 'confirmed')) {
+        r.status = 'released';
+        r.releaseReason = reason;
+        r.updatedAt = new Date().toISOString();
+        changed = true;
+      }
+    }
+    if (changed) saveStore(state);
+    return changed;
+  },
+
+  getCouponRedemptionByOrderId(orderId) {
+    return state.couponRedemptions.find((r) => r.orderId === orderId) || null;
   },
 
   getCustomOrders() {
