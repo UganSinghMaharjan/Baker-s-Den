@@ -270,6 +270,76 @@ export const paymentService = {
     return ADAPTERS[method] || codAdapter
   },
 
+  async validateCouponOnServer({
+    couponCode,
+    items = [],
+    deliveryMethod = 'delivery',
+    fallbackSubtotal = 0,
+  }) {
+    const cleanCode = String(couponCode || '').trim().toUpperCase()
+    if (!cleanCode) {
+      return { valid: false, error: 'Please enter a coupon code.' }
+    }
+    try {
+      const res = await axios.post(
+        `${getApiBase()}/coupons/validate`,
+        {
+          couponCode: cleanCode,
+          items: items.map((i) => ({ id: i.id, quantity: i.quantity })),
+          deliveryMethod,
+          subtotal: fallbackSubtotal,
+        },
+        { timeout: 2500 }
+      )
+      return { ...res.data, source: 'server' }
+    } catch (err) {
+      if (err.response && err.response.status === 400) {
+        return {
+          valid: false,
+          code: cleanCode,
+          error: err.response.data?.error || 'Invalid coupon code.',
+          source: 'server',
+        }
+      }
+      // Graceful offline fallback when backend is unreachable
+      return { ...validateCouponCode(cleanCode, fallbackSubtotal), source: 'local' }
+    }
+  },
+
+  async fetchServerQuote({
+    items = [],
+    deliveryMethod = 'delivery',
+    couponCode = '',
+    catalogProducts = PRODUCTS,
+  }) {
+    if (!Array.isArray(items) || items.length === 0) {
+      return {
+        ...calculateOrderPricing([], deliveryMethod, couponCode, catalogProducts),
+        source: 'local',
+      }
+    }
+    try {
+      const res = await axios.post(
+        `${getApiBase()}/orders/quote`,
+        {
+          items: items.map((i) => ({ id: i.id, quantity: i.quantity })),
+          deliveryMethod,
+          couponCode,
+        },
+        { timeout: 2500 }
+      )
+      if (res.data?.totals) {
+        return { ...res.data, source: 'server' }
+      }
+    } catch {
+      // Fallback to local pricing when backend is unreachable
+    }
+    return {
+      ...calculateOrderPricing(items, deliveryMethod, couponCode, catalogProducts),
+      source: 'local',
+    }
+  },
+
   async createOrderOnServer(checkoutPayload) {
     const res = await axios.post(`${getApiBase()}/orders/checkout`, checkoutPayload, {
       timeout: 3500,

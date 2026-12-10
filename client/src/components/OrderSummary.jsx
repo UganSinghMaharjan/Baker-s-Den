@@ -145,6 +145,8 @@ export default function OrderSummary({
         >
           <CouponInput
             subtotal={totals.subtotal}
+            cartItems={lineItems}
+            deliveryMethod={deliveryMethod}
             appliedCoupon={appliedCoupon}
             onApplyCoupon={onApplyCoupon}
             onRemoveCoupon={onRemoveCoupon}

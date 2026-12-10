@@ -468,16 +468,20 @@ export default function Home({ onQuantityChange }) {
       orderId: `BD-${Math.floor(100000 + Math.random() * 900000)}`,
       item: {
         size: selectedSize.name,
+        sizeId: customPounds === null ? selectedSize.id : 'custom',
+        customPounds,
+        shape: selectedShape,
         layers: activeLayers,
         sponge: selectedSponge.name,
+        spongeId: selectedSponge.id,
         fillings: selectedFillings.map((f) => f.name),
+        fillingIds: selectedFillings.map((f) => f.id),
         exterior: selectedExterior.name,
+        exteriorId: selectedExterior.id,
         inscription: inscription.trim() || 'None',
         letteringStyle,
       },
       quantity,
-      unitPrice: unitTotal,
-      totalPrice: liveTotal,
       fulfillment: {
         eventDate,
         mode: fulfillmentMode === 'pickup' ? 'Studio Pickup' : 'Chilled Van',
@@ -499,34 +503,44 @@ export default function Home({ onQuantityChange }) {
 
     const minLoaderDelay = new Promise((resolve) => setTimeout(resolve, 1100))
 
+    let serverOrder = null
     try {
-      await Promise.all([
+      const [apiRes] = await Promise.all([
         axios.post(`${apiUrl}/orders`, payload, { timeout: 2000 }).catch(() => null),
         minLoaderDelay,
       ])
+      if (apiRes?.data?.order) {
+        serverOrder = apiRes.data.order
+      }
     } catch {
       // Fallback: keep order in memory when placeholder API is offline
     }
 
+    const authoritativeOrder = serverOrder || {
+      ...payload,
+      unitPrice: unitTotal,
+      totalPrice: liveTotal,
+    }
+
     const waText = encodeURIComponent(
-      `Hello Baker's Den Atelier! I'd like to reserve order ${payload.orderId}:\n` +
-        `• Cake: ${payload.item.size} (${payload.item.layers} Layers)\n` +
-        `• Sponge: ${payload.item.sponge}\n` +
-        `• Fillings: ${payload.item.fillings.join(', ')}\n` +
-        `• Exterior: ${payload.item.exterior}\n` +
-        `• Inscription: "${payload.item.inscription}"\n` +
-        `• Qty: ${payload.quantity} | Total: ${formatINR(payload.totalPrice)}\n` +
-        `• Date: ${payload.fulfillment.eventDate} (${payload.fulfillment.mode})\n` +
-        `• Name: ${payload.customer.name} | Phone: ${payload.customer.phone}\n` +
-        `• Address: ${payload.customer.address}` +
-        (payload.customer.note ? `\n• Notes: ${payload.customer.note}` : '')
+      `Hello Baker's Den Atelier! I'd like to reserve order ${authoritativeOrder.orderId}:\n` +
+        `• Cake: ${authoritativeOrder.item.size} (${authoritativeOrder.item.layers} Layers)\n` +
+        `• Sponge: ${authoritativeOrder.item.sponge}\n` +
+        `• Fillings: ${authoritativeOrder.item.fillings.join(', ')}\n` +
+        `• Exterior: ${authoritativeOrder.item.exterior}\n` +
+        `• Inscription: "${authoritativeOrder.item.inscription}"\n` +
+        `• Qty: ${authoritativeOrder.quantity} | Total: ${formatINR(authoritativeOrder.totalPrice)}\n` +
+        `• Date: ${authoritativeOrder.fulfillment.eventDate} (${authoritativeOrder.fulfillment.mode})\n` +
+        `• Name: ${authoritativeOrder.customer.name} | Phone: ${authoritativeOrder.customer.phone}\n` +
+        `• Address: ${authoritativeOrder.customer.address}` +
+        (authoritativeOrder.customer.note ? `\n• Notes: ${authoritativeOrder.customer.note}` : '')
     )
 
     setSubmittedOrder({
-      ...payload,
+      ...authoritativeOrder,
       whatsappUrl: `https://wa.me/919820444190?text=${waText}`,
       mailtoUrl: `mailto:concierge@bakersden.atelier?subject=${encodeURIComponent(
-        `Atelier Cake Quote ${payload.orderId} — ${payload.customer.name}`
+        `Atelier Cake Quote ${authoritativeOrder.orderId} — ${authoritativeOrder.customer.name}`
       )}&body=${waText}`,
     })
     setIsSubmitting(false)

@@ -3,38 +3,18 @@ import crypto from 'crypto';
 import mongoose from 'mongoose';
 import Order from '../models/Order.js';
 import { store } from '../data/store.js';
+import {
+  FREE_DELIVERY_THRESHOLD,
+  STANDARD_DELIVERY_FEE,
+  TAX_RATE,
+  calculateShopOrderPricing,
+  calculateCustomCakePricing,
+  validateServerCoupon,
+} from '../services/pricingService.js';
 
 const router = express.Router();
 
-export const FREE_DELIVERY_THRESHOLD = 1500;
-export const STANDARD_DELIVERY_FEE = 120;
-export const TAX_RATE = 0.05; // 5% GST
-
-const COUPONS = {
-  FRESH10: {
-    code: 'FRESH10',
-    type: 'percent',
-    value: 10,
-    maxDiscount: 350,
-    minSubtotal: 400,
-    description: '10% off (up to ₹350) on orders above ₹400',
-  },
-  WELCOME100: {
-    code: 'WELCOME100',
-    type: 'flat',
-    value: 100,
-    minSubtotal: 500,
-    description: 'Flat ₹100 off on orders above ₹500',
-  },
-  ATELIER15: {
-    code: 'ATELIER15',
-    type: 'percent',
-    value: 15,
-    maxDiscount: 600,
-    minSubtotal: 1500,
-    description: '15% off (up to ₹600) on orders above ₹1,500',
-  },
-};
+export { FREE_DELIVERY_THRESHOLD, STANDARD_DELIVERY_FEE, TAX_RATE };
 
 function isMongoConnected() {
   return mongoose.connection.readyState === 1;
@@ -73,78 +53,6 @@ async function findOrderById(orderId) {
   return null;
 }
 
-function calculateServerTotals(rawItems, deliveryMethod, rawCouponCode) {
-  const outOfStockItems = [];
-  const verifiedItems = [];
-
-  for (const item of rawItems || []) {
-    const product = store.getProductById(item.id);
-    if (!product) {
-      outOfStockItems.push({
-        id: item.id,
-        name: item.name || 'Unknown Item',
-        reason: 'Unavailable',
-      });
-      continue;
-    }
-    if (!product.inStock) {
-      outOfStockItems.push({ id: product.id, name: product.name, reason: 'Sold Out' });
-      continue;
-    }
-    const qty = Math.max(1, Math.min(10, Number(item.quantity) || 1));
-    verifiedItems.push({
-      id: product.id,
-      name: product.name,
-      category: product.category,
-      weight: product.weight,
-      image: product.image,
-      price: product.price,
-      quantity: qty,
-      lineTotal: product.price * qty,
-    });
-  }
-
-  const subtotal = verifiedItems.reduce((sum, i) => sum + i.lineTotal, 0);
-  const deliveryFee =
-    deliveryMethod === 'pickup' || subtotal >= FREE_DELIVERY_THRESHOLD || subtotal === 0
-      ? 0
-      : STANDARD_DELIVERY_FEE;
-
-  let discount = 0;
-  let appliedCoupon = '';
-  if (rawCouponCode) {
-    const code = String(rawCouponCode).trim().toUpperCase();
-    const coupon = COUPONS[code];
-    if (coupon && subtotal >= coupon.minSubtotal) {
-      appliedCoupon = code;
-      if (coupon.type === 'flat') {
-        discount = coupon.value;
-      } else if (coupon.type === 'percent') {
-        discount = Math.round((subtotal * coupon.value) / 100);
-        if (coupon.maxDiscount) discount = Math.min(discount, coupon.maxDiscount);
-      }
-      discount = Math.min(discount, subtotal);
-    }
-  }
-
-  const taxableAmount = Math.max(0, subtotal - discount);
-  const tax = Math.round(taxableAmount * TAX_RATE);
-  const grandTotal = taxableAmount + tax + deliveryFee;
-
-  return {
-    outOfStockItems,
-    verifiedItems,
-    appliedCoupon,
-    totals: {
-      subtotal,
-      deliveryFee,
-      discount,
-      tax,
-      grandTotal,
-    },
-  };
-}
-
 // GET /api/products (Public storefront catalog)
 router.get('/products', (_req, res) => {
   return res.json({ products: store.getProducts() });
@@ -155,9 +63,57 @@ router.get('/shop-fresh', (_req, res) => {
   return res.json({ config: store.getShopFreshConfig() });
 });
 
-// POST /api/orders (Public custom cake reservation from Custom Cake Atelier)
+// POST /api/coupons/validate (Server-side coupon verification against live catalog prices)
+router.post('/coupons/validate', (req, res) => {
+  const { couponCode, items, deliveryMethod, subtotal } = req.body || {};
+
+  if (Array.isArray(items) && items.length > 0) {
+    const pricing = calculateShopOrderPricing(items, deliveryMethod || 'delivery', couponCode);
+    const couponCheck = validateServerCoupon(couponCode, pricing.totals.subtotal);
+    return res.status(couponCheck.valid ? 200 : 400).json({
+      ...couponCheck,
+      subtotal: pricing.totals.subtotal,
+      totals: pricing.totals,
+    });
+  }
+
+  const numericSubtotal = Math.max(0, Number(subtotal) || 0);
+  const couponCheck = validateServerCoupon(couponCode, numericSubtotal);
+  return res.status(couponCheck.valid ? 200 : 400).json({
+    ...couponCheck,
+    subtotal: numericSubtotal,
+  });
+});
+
+// POST /api/orders/quote (Authoritative server pricing calculation for cart & checkout summary)
+router.post('/orders/quote', (req, res) => {
+  const { items, deliveryMethod, couponCode } = req.body || {};
+  const pricing = calculateShopOrderPricing(
+    Array.isArray(items) ? items : [],
+    deliveryMethod || 'delivery',
+    couponCode || ''
+  );
+
+  return res.json({
+    lineItems: pricing.verifiedItems,
+    outOfStockItems: pricing.outOfStockItems,
+    appliedCoupon: pricing.appliedCoupon,
+    couponError: pricing.couponError,
+    totals: pricing.totals,
+  });
+});
+
+// POST /api/orders (Public custom cake reservation — prices recalculated strictly on server)
 router.post('/orders', (req, res) => {
-  const customOrder = store.addCustomOrder(req.body || {});
+  const body = req.body || {};
+  const recalculated = calculateCustomCakePricing(body);
+  const customOrder = store.addCustomOrder({
+    ...body,
+    item: recalculated.item,
+    quantity: recalculated.quantity,
+    unitPrice: recalculated.unitPrice,
+    totalPrice: recalculated.totalPrice,
+  });
   return res.status(201).json({ order: customOrder });
 });
 
@@ -198,8 +154,8 @@ router.post('/orders/checkout', async (req, res) => {
         .json({ message: 'Your cart is empty. Please add items before checking out.' });
     }
 
-    const { outOfStockItems, verifiedItems, appliedCoupon, totals } =
-      calculateServerTotals(items, delivery?.method || 'delivery', couponCode);
+    const { outOfStockItems, verifiedItems, appliedCoupon, couponError, totals } =
+      calculateShopOrderPricing(items, delivery?.method || 'delivery', couponCode);
 
     if (outOfStockItems.length > 0) {
       return res.status(409).json({
@@ -208,6 +164,13 @@ router.post('/orders/checkout', async (req, res) => {
           .map((i) => i.name)
           .join(', ')}`,
         outOfStockItems,
+      });
+    }
+
+    if (couponError) {
+      return res.status(400).json({
+        code: 'INVALID_COUPON',
+        message: couponError,
       });
     }
 
@@ -302,7 +265,7 @@ router.post('/orders/checkout', async (req, res) => {
         transactionId: isCod ? `COD-${orderId}` : '',
       },
       coupon: {
-        code: appliedCoupon,
+        code: appliedCoupon?.code || '',
         discountAmount: totals.discount,
       },
       totals,
@@ -342,6 +305,30 @@ router.post('/payments/create', async (req, res) => {
       return res
         .status(404)
         .json({ message: 'Order not found for payment initialization.' });
+    }
+
+    // Re-verify live product prices, stock, and coupon discounts on the server before charging
+    if (order.payment?.status !== 'Paid') {
+      const verified = calculateShopOrderPricing(
+        order.items,
+        order.delivery?.method || 'delivery',
+        order.coupon?.code || ''
+      );
+      if (verified.outOfStockItems.length > 0) {
+        return res.status(409).json({
+          code: 'OUT_OF_STOCK',
+          message: `Cannot initiate payment because items sold out: ${verified.outOfStockItems
+            .map((i) => i.name)
+            .join(', ')}`,
+        });
+      }
+      order.items = verified.verifiedItems;
+      order.totals = verified.totals;
+      order.coupon = {
+        code: verified.appliedCoupon?.code || '',
+        discountAmount: verified.totals.discount,
+      };
+      await saveOrderRecord(order);
     }
 
     const keyId = process.env.RAZORPAY_KEY_ID;

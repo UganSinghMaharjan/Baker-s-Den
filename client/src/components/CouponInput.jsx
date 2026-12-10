@@ -1,13 +1,29 @@
 import { useState } from 'react'
-import { COUPONS_LIST, validateCouponCode } from '../services/paymentService'
+import { COUPONS_LIST, paymentService } from '../services/paymentService'
 
-export default function CouponInput({ subtotal, appliedCoupon, onApplyCoupon, onRemoveCoupon }) {
+export default function CouponInput({
+  subtotal,
+  cartItems = [],
+  deliveryMethod = 'delivery',
+  appliedCoupon,
+  onApplyCoupon,
+  onRemoveCoupon,
+}) {
   const [inputCode, setInputCode] = useState(appliedCoupon?.code || '')
   const [feedback, setFeedback] = useState(null)
+  const [isValidating, setIsValidating] = useState(false)
 
-  const handleApply = (codeToTest) => {
+  const handleApply = async (codeToTest) => {
     const targetCode = typeof codeToTest === 'string' ? codeToTest : inputCode
-    const result = validateCouponCode(targetCode, subtotal)
+    setIsValidating(true)
+    const result = await paymentService.validateCouponOnServer({
+      couponCode: targetCode,
+      items: cartItems,
+      deliveryMethod,
+      fallbackSubtotal: subtotal,
+    })
+    setIsValidating(false)
+
     if (!result.valid) {
       setFeedback({ type: 'error', message: result.error })
       return
@@ -87,10 +103,11 @@ export default function CouponInput({ subtotal, appliedCoupon, onApplyCoupon, on
             />
             <button
               type="button"
+              disabled={isValidating}
               onClick={() => handleApply()}
-              className="btn-primary-atelier px-4 py-2 text-xs min-h-[44px] sm:min-h-[38px] inline-flex items-center justify-center cursor-pointer shrink-0"
+              className="btn-primary-atelier px-4 py-2 text-xs min-h-[44px] sm:min-h-[38px] inline-flex items-center justify-center cursor-pointer shrink-0 disabled:opacity-60"
             >
-              Apply
+              {isValidating ? 'Checking...' : 'Apply'}
             </button>
           </div>
 

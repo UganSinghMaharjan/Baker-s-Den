@@ -148,7 +148,33 @@ export default function Checkout() {
   const formContainerRef = useRef(null)
 
   const todayStr = getTodayDateString()
-  const pricing = calculateOrderPricing(cartItems, deliveryMethod, couponCode, products)
+  const localPricing = calculateOrderPricing(cartItems, deliveryMethod, couponCode, products)
+  const [serverPricing, setServerPricing] = useState(null)
+  const pricing = serverPricing || localPricing
+
+  // Sync authoritative prices & coupon discount from server whenever cart, delivery, or coupon changes
+  useEffect(() => {
+    if (cartItems.length === 0) return
+    let active = true
+    paymentService
+      .fetchServerQuote({
+        items: cartItems,
+        deliveryMethod,
+        couponCode,
+        catalogProducts: products,
+      })
+      .then((quote) => {
+        if (!active) return
+        setServerPricing(quote)
+        if (quote?.couponError && couponCode) {
+          setCouponCode('')
+          showToast(quote.couponError)
+        }
+      })
+    return () => {
+      active = false
+    }
+  }, [cartItems, deliveryMethod, couponCode, products, showToast])
 
   // Redirect to /cart if cart is empty (unless we just completed an order)
   useEffect(() => {
