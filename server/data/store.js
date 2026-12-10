@@ -3,6 +3,7 @@ import path from 'path';
 import crypto from 'crypto';
 import { fileURLToPath } from 'url';
 import { DAILY_COUPON_CONFIG } from '../config/dailyCouponConfig.js';
+import { TRACKING_CONFIG } from '../config/trackingConfig.js';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const dbFilePath = path.join(__dirname, 'db.json');
@@ -17,9 +18,11 @@ export function normalizeOrderId(raw) {
     .trim();
 }
 
-export function normalizeTrackCode(raw) {
-  const norm = normalizeOrderId(raw);
-  return norm.startsWith('TRK') && norm.length > 6 ? norm.slice(3) : norm;
+export function normalizeTrackingCodeInput(raw) {
+  return String(raw || '')
+    .replace(/[\s-]+/g, '')
+    .toUpperCase()
+    .trim();
 }
 
 export function isValidOrderIdFormat(raw) {
@@ -29,19 +32,47 @@ export function isValidOrderIdFormat(raw) {
   return /^[A-Z0-9]{6,16}$/.test(norm);
 }
 
-export function isValidTrackIdFormat(raw) {
+// Public customer tracking code format: BD-XXXXXX (8 to 10 normalized alphanumeric chars, never all-digits after BD)
+export function isValidPublicTrackingCode(raw) {
   const str = String(raw || '').trim();
-  if (!/^[A-Za-z0-9\s-]{5,24}$/.test(str)) return false;
-  const code = normalizeTrackCode(str);
-  return /^[A-Z0-9]{6,12}$/.test(code);
+  if (!/^[A-Za-z0-9\s-]{7,18}$/.test(str)) return false;
+  const norm = normalizeTrackingCodeInput(str);
+  if (!/^BD[ABCDEFGHJKMNPQRSTUVWXYZ23456789]{6,8}$/.test(norm)) return false;
+  // Reject sequential numeric orderIds like BD20260017
+  if (/^BD\d+$/.test(norm)) return false;
+  return true;
 }
 
-export function generateCryptoSuffix(len = 8) {
+export function generateCryptoSuffix(len = 6) {
   let out = '';
   for (let i = 0; i < len; i += 1) {
     out += SAFE_ALPHABET[crypto.randomInt(0, SAFE_ALPHABET.length)];
   }
   return out;
+}
+
+export function extractPhoneLast4(rawPhone) {
+  let digits = String(rawPhone || '').replace(/\D/g, '');
+  if (digits.startsWith('00977') && digits.length > 10) {
+    digits = digits.slice(5);
+  } else if (digits.startsWith('977') && digits.length > 10) {
+    digits = digits.slice(3);
+  }
+  digits = digits.replace(/^0+/, '') || digits;
+  if (digits.length < 4) return null;
+  return digits.slice(-4);
+}
+
+export function timingSafePhoneLast4Match(order, rawLast4) {
+  const provided = String(rawLast4 || '').trim();
+  if (!/^\d{4}$/.test(provided)) return false;
+  const expected = extractPhoneLast4(order?.customer?.phone);
+  const candidate = expected || '____';
+  const bufA = Buffer.from(candidate, 'utf8');
+  const bufB = Buffer.from(provided, 'utf8');
+  if (bufA.length !== bufB.length) return false;
+  const equal = crypto.timingSafeEqual(bufA, bufB);
+  return Boolean(expected) && equal;
 }
 
 // In-process async mutex queue to serialize read-check-write coupon reservations
@@ -683,6 +714,10 @@ function loadStore() {
         messages: Array.isArray(parsed.messages) ? parsed.messages : INITIAL_MESSAGES,
         coupons: sanitizeCoupons(parsed.coupons),
         couponRedemptions: sanitizeRedemptions(parsed.couponRedemptions),
+        trackingLockouts:
+          parsed.trackingLockouts && typeof parsed.trackingLockouts === 'object'
+            ? parsed.trackingLockouts
+            : {},
         shopFreshConfig:
           parsed.shopFreshConfig && typeof parsed.shopFreshConfig === 'object'
             ? { ...INITIAL_SHOP_FRESH_CONFIG, ...parsed.shopFreshConfig }
@@ -700,6 +735,7 @@ function loadStore() {
     messages: INITIAL_MESSAGES,
     coupons: [],
     couponRedemptions: [],
+    trackingLockouts: {},
     shopFreshConfig: { ...INITIAL_SHOP_FRESH_CONFIG },
     orderSequence: 20260015,
   };
@@ -810,16 +846,17 @@ export const store = {
     );
   },
 
-  getOrderByTrackingId(rawTrackId) {
-    if (!isValidTrackIdFormat(rawTrackId)) return null;
-    const targetFull = normalizeOrderId(rawTrackId);
-    const targetCode = normalizeTrackCode(rawTrackId);
+  // Strict public lookup by customer-facing tracking code (BD-XXXXXX) ONLY — never matches sequential orderId
+  getOrderByTrackingCode(rawCode) {
+    if (!isValidPublicTrackingCode(rawCode)) return null;
+    const targetNorm = normalizeTrackingCodeInput(rawCode);
     return (
       state.orders.find((o) => {
         if (!o.trackingId) return false;
-        const storedFull = normalizeOrderId(o.trackingId);
-        const storedCode = normalizeTrackCode(o.trackingId);
-        return storedFull === targetFull || storedCode === targetCode;
+        return (
+          isValidPublicTrackingCode(o.trackingId) &&
+          normalizeTrackingCodeInput(o.trackingId) === targetNorm
+        );
       }) || null
     );
   },
@@ -841,19 +878,22 @@ export const store = {
     return `BD-${state.orderSequence}`;
   },
 
-  nextTrackingId() {
-    const existingCodes = new Set(
+  nextTrackingCode() {
+    const existingNorms = new Set(
       state.orders
-        .filter((o) => o.trackingId)
-        .map((o) => normalizeTrackCode(o.trackingId))
+        .flatMap((o) => [o.trackingId, o.orderId])
+        .filter(Boolean)
+        .map((id) => normalizeTrackingCodeInput(id))
     );
-    for (let attempt = 0; attempt < 25; attempt += 1) {
+    for (let attempt = 0; attempt < 40; attempt += 1) {
       const suffix = generateCryptoSuffix(6);
-      if (!existingCodes.has(suffix)) {
-        return `TRK-${suffix}`;
+      if (/^\d+$/.test(suffix)) continue;
+      const candidate = `BD-${suffix}`;
+      if (!existingNorms.has(normalizeTrackingCodeInput(candidate))) {
+        return candidate;
       }
     }
-    return `TRK-${generateCryptoSuffix(7)}`;
+    return `BD-${generateCryptoSuffix(7)}A`;
   },
 
   saveOrder(orderObj) {
@@ -867,31 +907,128 @@ export const store = {
     return orderObj;
   },
 
-  updateOrderStatus(orderId, newStatus, paymentStatus) {
-    const order = this.getOrderById(orderId);
+  // Persisted per-code lockout checks (survives server restarts)
+  checkTrackingCodeLockout(rawCode, now = Date.now()) {
+    const normCode = normalizeTrackingCodeInput(rawCode);
+    if (!normCode) return { locked: false };
+    state.trackingLockouts = state.trackingLockouts || {};
+    const entry = state.trackingLockouts[normCode];
+    if (!entry) return { locked: false };
+    if (entry.lockedUntil && now < entry.lockedUntil) {
+      const minutesLeft = Math.max(1, Math.ceil((entry.lockedUntil - now) / 60000));
+      return { locked: true, minutesLeft };
+    }
+    if (
+      entry.lockedUntil &&
+      now >= entry.lockedUntil
+    ) {
+      delete state.trackingLockouts[normCode];
+      saveStore(state);
+    }
+    return { locked: false };
+  },
+
+  recordTrackingCodeFailure(rawCode, now = Date.now()) {
+    const normCode = normalizeTrackingCodeInput(rawCode);
+    if (!normCode) return { locked: false };
+    state.trackingLockouts = state.trackingLockouts || {};
+    const windowMs = TRACKING_CONFIG.codeLockoutDurationMs;
+    const prev = state.trackingLockouts[normCode];
+    const withinWindow = prev && now - (prev.firstFailedAt || now) <= windowMs;
+    const nextCount = withinWindow ? (prev.failedCount || 0) + 1 : 1;
+    const nextEntry = {
+      failedCount: nextCount,
+      firstFailedAt: withinWindow ? prev.firstFailedAt : now,
+      lockedUntil:
+        nextCount >= TRACKING_CONFIG.codeLockoutMaxFailedAttempts
+          ? now + windowMs
+          : null,
+    };
+    state.trackingLockouts[normCode] = nextEntry;
+    saveStore(state);
+    if (nextEntry.lockedUntil) {
+      return {
+        locked: true,
+        minutesLeft: Math.ceil(TRACKING_CONFIG.codeLockoutDurationMs / 60000),
+      };
+    }
+    return { locked: false };
+  },
+
+  clearTrackingCodeFailures(rawCode) {
+    const normCode = normalizeTrackingCodeInput(rawCode);
+    if (normCode && state.trackingLockouts?.[normCode]) {
+      delete state.trackingLockouts[normCode];
+      saveStore(state);
+    }
+  },
+
+  // Single centralized status & estimate change function
+  changeOrderStatus(orderIdOrCode, { orderStatus, paymentStatus, estimatedReadyAt, changedBy = 'staff' } = {}) {
+    const order =
+      this.getOrderById(orderIdOrCode) || this.getOrderByTrackingCode(orderIdOrCode);
     if (!order) return null;
-    if (newStatus) {
-      order.orderStatus = newStatus;
-      order.statusHistory = order.statusHistory || [];
-      order.statusHistory.push({
-        status: newStatus,
-        timestamp: new Date().toISOString(),
-        note: `Status updated to "${newStatus}" by Baker's Den staff.`,
-      });
-      if (newStatus === 'Cancelled') {
+
+    const nowIso = new Date().toISOString();
+    order.statusHistory = Array.isArray(order.statusHistory) ? order.statusHistory : [];
+
+    if (orderStatus && TRACKING_CONFIG.orderStatuses.includes(orderStatus)) {
+      if (order.orderStatus !== orderStatus) {
+        order.orderStatus = orderStatus;
+        order.statusHistory.push({
+          status: orderStatus,
+          changedBy,
+          changedAt: nowIso,
+        });
+      }
+      if (orderStatus === 'Cancelled') {
         this.releaseCouponRedemptionForOrder(order.orderId, 'Order cancelled by staff');
       }
     }
-    if (paymentStatus && order.payment) {
+
+    if (
+      paymentStatus &&
+      TRACKING_CONFIG.paymentStatuses.includes(paymentStatus) &&
+      order.payment &&
+      order.payment.status !== paymentStatus
+    ) {
       order.payment.status = paymentStatus;
+      order.statusHistory.push({
+        field: 'paymentStatus',
+        status: paymentStatus,
+        changedBy,
+        changedAt: nowIso,
+      });
       if (paymentStatus === 'Failed') {
         this.releaseCouponRedemptionForOrder(order.orderId, 'Payment marked failed');
       } else if (paymentStatus === 'Paid') {
         this.confirmCouponRedemptionForOrder(order.orderId);
       }
     }
+
+    if (estimatedReadyAt !== undefined) {
+      if (!estimatedReadyAt) {
+        order.estimatedReadyAt = null;
+      } else {
+        const parsed = new Date(estimatedReadyAt);
+        if (!Number.isNaN(parsed.getTime())) {
+          order.estimatedReadyAt = parsed.toISOString();
+        }
+      }
+    }
+
+    order.updatedAt = nowIso;
     saveStore(state);
     return order;
+  },
+
+  // Backward-compatible wrapper calling the single centralized status-change helper
+  updateOrderStatus(orderId, newStatus, paymentStatus, changedBy = 'staff') {
+    return this.changeOrderStatus(orderId, {
+      orderStatus: newStatus,
+      paymentStatus,
+      changedBy,
+    });
   },
 
   // --- DAILY COUPON PERSISTENCE & REDEMPTIONS ---

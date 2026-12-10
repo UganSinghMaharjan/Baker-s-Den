@@ -1,5 +1,5 @@
 import { useState, useEffect, useCallback, useRef } from 'react'
-import { Link, useParams, useSearchParams } from 'react-router-dom'
+import { Link, useParams, useSearchParams, useNavigate } from 'react-router-dom'
 import api, {
   downloadOrderInvoicePdf,
   copyTextToClipboard,
@@ -12,50 +12,25 @@ import {
   extractStepTimestamps,
   isTerminalOrderStatus,
 } from '../data/orderStatusMap'
+import { formatEstimatedReadyNpt } from '../config/trackingConfig'
 import Stepper from '../components/Stepper'
 import Footer from '../components/Footer'
 
-const RECENT_TRACK_IDS_KEY = 'bakersden_recent_track_ids'
 const POLL_INTERVAL_MS = 30000
 
-const NOT_FOUND_MESSAGE =
-  "We couldn't find an order with that ID or Track ID. Please check your invoice."
+const GENERIC_NOT_FOUND_MESSAGE =
+  "We couldn't find an order with those details. Please check your invoice."
 
-function normalizeInputOrderId(value) {
+function normalizeTrackingInput(value) {
   return String(value || '')
     .trim()
     .toUpperCase()
     .replace(/\s+/g, '')
 }
 
-function normalizeTrackShortCode(value) {
-  const norm = normalizeInputOrderId(value).replace(/-/g, '')
-  return norm.startsWith('TRK') && norm.length > 6 ? norm.slice(3) : norm
-}
-
-function readRecentTrackIds() {
-  try {
-    const raw = window.localStorage.getItem(RECENT_TRACK_IDS_KEY)
-    const parsed = raw ? JSON.parse(raw) : []
-    return Array.isArray(parsed)
-      ? parsed.map((id) => normalizeInputOrderId(id)).filter(Boolean).slice(0, 6)
-      : []
-  } catch {
-    return []
-  }
-}
-
-function saveRecentTrackId(orderId) {
-  const clean = normalizeInputOrderId(orderId)
-  if (!clean) return []
-  const existing = readRecentTrackIds().filter((id) => id !== clean)
-  const next = [clean, ...existing].slice(0, 6)
-  try {
-    window.localStorage.setItem(RECENT_TRACK_IDS_KEY, JSON.stringify(next))
-  } catch {
-    // Ignore storage quota / privacy mode errors
-  }
-  return next
+function isLegacyOrderOrTrackFormat(raw) {
+  const clean = normalizeTrackingInput(raw)
+  return /^TRK-?/i.test(clean) || /^BD-?\d{6,}$/i.test(clean)
 }
 
 function formatDateNpt(iso) {
@@ -75,75 +50,62 @@ function formatDateNpt(iso) {
 }
 
 export default function TrackOrder() {
-  const { orderId: routeOrderId } = useParams()
+  const { orderId: routeCode } = useParams()
   const [searchParams, setSearchParams] = useSearchParams()
-  const { ordersHistory, showToast } = useShop()
+  const navigate = useNavigate()
+  const {
+    ordersHistory,
+    saveOrderToHistory,
+    removeOrderFromDevice,
+    reorderItems,
+    showToast,
+  } = useShop()
 
-  const initialQueryId =
-    routeOrderId || searchParams.get('id') || searchParams.get('orderId') || ''
+  const initialCode = routeCode || searchParams.get('id') || searchParams.get('orderId') || ''
 
-  const [orderIdInput, setOrderIdInput] = useState(initialQueryId)
+  const [codeInput, setCodeInput] = useState(initialCode)
+  const [phoneLast4Input, setPhoneLast4Input] = useState('')
+  const [verifiedCredentials, setVerifiedCredentials] = useState(null) // { code, phoneLast4 }
   const [trackedOrder, setTrackedOrder] = useState(null)
-  const [loading, setLoading] = useState(Boolean(initialQueryId))
+  const [loading, setLoading] = useState(false)
   const [refreshing, setRefreshing] = useState(false)
-  const [errorState, setErrorState] = useState(null) // { type: 'not_found' | 'rate_limit' | 'server' | 'validation', message: string }
+  const [errorState, setErrorState] = useState(null)
+  const [legacyUrlWarning, setLegacyUrlWarning] = useState(() =>
+    isLegacyOrderOrTrackFormat(initialCode)
+  )
   const [downloadingPdf, setDownloadingPdf] = useState(false)
-  const [recentIds, setRecentIds] = useState(() => readRecentTrackIds())
   const [lastSyncedAt, setLastSyncedAt] = useState(null)
+  const [reorderNote, setReorderNote] = useState('')
 
-  const activeTrackedIdRef = useRef('')
+  const phoneLast4Ref = useRef(null)
 
-  const maskFallbackOrder = useCallback((localOrder) => {
-    const rawPhone = String(localOrder?.customer?.phone || '').replace(/\D/g, '')
-    const maskedPhone =
-      rawPhone.length >= 4
-        ? `${rawPhone.slice(0, 2)}${'*'.repeat(Math.max(4, rawPhone.length - 4))}${rawPhone.slice(-2)}`
-        : '—'
-    return {
-      orderId: localOrder.orderId,
-      trackingId: localOrder.trackingId || localOrder.orderId,
-      createdAt: localOrder.createdAt,
-      updatedAt: localOrder.updatedAt || localOrder.createdAt,
-      orderStatus: localOrder.orderStatus || 'Placed',
-      statusHistory: Array.isArray(localOrder.statusHistory) ? localOrder.statusHistory : [],
-      items: Array.isArray(localOrder.items) ? localOrder.items : [],
-      totals: localOrder.totals || { subtotal: 0, deliveryFee: 0, discount: 0, tax: 0, grandTotal: 0 },
-      couponCode: localOrder.couponCode || localOrder.coupon?.code || '',
-      discountAmount: Number(
-        localOrder.discountAmount ?? localOrder.coupon?.discountAmount ?? localOrder.totals?.discount ?? 0
-      ),
-      payment: {
-        method: localOrder.payment?.method || 'cod',
-        status: localOrder.payment?.status || 'Pay at Handover',
-      },
-      delivery: {
-        method: localOrder.delivery?.method || 'delivery',
-        date: localOrder.delivery?.date || '',
-        slot: localOrder.delivery?.slot || '',
-        areaSummary:
-          localOrder.delivery?.method === 'pickup'
-            ? "Store Pickup — Baker's Den, Baluwatar, Kathmandu"
-            : [localOrder.delivery?.area, localOrder.delivery?.city || 'Kathmandu']
-                .filter(Boolean)
-                .join(', '),
-      },
-      customer: {
-        name: localOrder.customer?.name
-          ? String(localOrder.customer.name).trim().split(/\s+/)[0]
-          : 'Guest',
-        maskedPhone,
-      },
-      isOfflinePreview: true,
+  useEffect(() => {
+    const paramId = routeCode || searchParams.get('id') || searchParams.get('orderId') || ''
+    if (paramId) {
+      setCodeInput(paramId)
+      setLegacyUrlWarning(isLegacyOrderOrTrackFormat(paramId))
+      // Move focus to the 4-digit phone field when link/QR prefills tracking code
+      window.setTimeout(() => phoneLast4Ref.current?.focus(), 60)
     }
-  }, [])
+  }, [routeCode, searchParams])
 
-  const fetchTrackedOrder = useCallback(
-    async (rawId, { isPoll = false, updateUrl = false } = {}) => {
-      const normalizedId = normalizeInputOrderId(rawId)
-      if (!normalizedId) {
+  const performTrackLookup = useCallback(
+    async (rawCode, rawPhone4, { isPoll = false, updateUrl = false } = {}) => {
+      const normalizedCode = normalizeTrackingInput(rawCode)
+      const cleanLast4 = String(rawPhone4 || '').replace(/\D/g, '').slice(0, 4)
+
+      if (!normalizedCode) {
         setErrorState({
           type: 'validation',
-          message: 'Please enter the Track ID printed on your invoice (e.g. TRK-7K3Q9X).',
+          message: 'Please enter the tracking code printed on your invoice.',
+        })
+        return
+      }
+
+      if (!/^\d{4}$/.test(cleanLast4)) {
+        setErrorState({
+          type: 'validation',
+          message: 'Please enter the last 4 digits of the phone number used at checkout.',
         })
         return
       }
@@ -151,52 +113,36 @@ export default function TrackOrder() {
       if (!isPoll) {
         setLoading(true)
         setErrorState(null)
+        setReorderNote('')
       } else {
         setRefreshing(true)
       }
 
       try {
-        const res = await api.get(`/orders/track/${encodeURIComponent(normalizedId)}`, {
-          timeout: 6000,
-        })
+        const res = await api.post(
+          '/orders/track',
+          { code: normalizedCode, phoneLast4: cleanLast4 },
+          { timeout: 8000 }
+        )
         if (res.data?.order) {
           const order = res.data.order
-          const canonicalTrackId = order.trackingId || order.orderId
+          const canonicalCode = order.trackingCode
           setTrackedOrder(order)
-          activeTrackedIdRef.current = canonicalTrackId
-          setOrderIdInput(canonicalTrackId)
-          setRecentIds(saveRecentTrackId(canonicalTrackId))
+          setVerifiedCredentials({ code: canonicalCode, phoneLast4: cleanLast4 })
+          setCodeInput(canonicalCode)
+          setLegacyUrlWarning(false)
+          saveOrderToHistory(order)
           setErrorState(null)
           setLastSyncedAt(new Date())
 
-          if (updateUrl && !routeOrderId) {
-            setSearchParams({ id: canonicalTrackId }, { replace: true })
+          if (updateUrl && !routeCode) {
+            setSearchParams({ id: canonicalCode }, { replace: true })
           }
         }
       } catch (err) {
         const status = err.response?.status
 
-        // Network offline fallback ONLY for local offline COD receipts already on this browser
         if (!err.response) {
-          const inputCode = normalizeTrackShortCode(normalizedId)
-          const localMatch = ordersHistory.find((o) => {
-            const trackMatch =
-              o.trackingId &&
-              (normalizeInputOrderId(o.trackingId) === normalizedId ||
-                normalizeTrackShortCode(o.trackingId) === inputCode)
-            const orderMatch = normalizeInputOrderId(o.orderId) === normalizedId
-            return trackMatch || orderMatch
-          })
-          if (localMatch) {
-            const masked = maskFallbackOrder(localMatch)
-            const canonicalTrackId = masked.trackingId || masked.orderId
-            setTrackedOrder(masked)
-            activeTrackedIdRef.current = canonicalTrackId
-            setRecentIds(saveRecentTrackId(canonicalTrackId))
-            setErrorState(null)
-            setLastSyncedAt(new Date())
-            return
-          }
           if (!isPoll) {
             setTrackedOrder(null)
             setErrorState({
@@ -210,44 +156,24 @@ export default function TrackOrder() {
 
         if (status === 429) {
           if (!isPoll) {
+            setTrackedOrder(null)
             setErrorState({
               type: 'rate_limit',
               message:
                 err.response?.data?.message ||
-                err.response?.data?.error ||
-                'Too many tracking requests. Please wait a minute before trying again.',
+                'Too many verification attempts. Please wait before trying again.',
             })
           }
           return
         }
 
         if (status === 404 || status === 400) {
-          const inputCode = normalizeTrackShortCode(normalizedId)
-          const offlineLocalMatch = ordersHistory.find((o) => {
-            if (!o.isOfflineFallback) return false
-            const trackMatch =
-              o.trackingId &&
-              (normalizeInputOrderId(o.trackingId) === normalizedId ||
-                normalizeTrackShortCode(o.trackingId) === inputCode)
-            const orderMatch = normalizeInputOrderId(o.orderId) === normalizedId
-            return trackMatch || orderMatch
-          })
-          if (offlineLocalMatch) {
-            const masked = maskFallbackOrder(offlineLocalMatch)
-            const canonicalTrackId = masked.trackingId || masked.orderId
-            setTrackedOrder(masked)
-            activeTrackedIdRef.current = canonicalTrackId
-            setRecentIds(saveRecentTrackId(canonicalTrackId))
-            setErrorState(null)
-            setLastSyncedAt(new Date())
-            return
-          }
-
           setTrackedOrder(null)
-          activeTrackedIdRef.current = ''
+          setVerifiedCredentials(null)
+          setLegacyUrlWarning(isLegacyOrderOrTrackFormat(normalizedCode))
           setErrorState({
             type: 'not_found',
-            message: NOT_FOUND_MESSAGE,
+            message: err.response?.data?.message || GENERIC_NOT_FOUND_MESSAGE,
           })
           return
         }
@@ -264,67 +190,110 @@ export default function TrackOrder() {
         setRefreshing(false)
       }
     },
-    [ordersHistory, maskFallbackOrder, routeOrderId, setSearchParams]
+    [routeCode, saveOrderToHistory, setSearchParams]
   )
 
-  // Auto-load when URL has /track/:orderId or /track?id=...
+  // Live 30s polling: stops for Delivered/Cancelled/expired and pauses while browser tab is hidden
   useEffect(() => {
-    const paramId =
-      routeOrderId || searchParams.get('id') || searchParams.get('orderId') || ''
-    if (paramId && normalizeInputOrderId(paramId) !== activeTrackedIdRef.current) {
-      setOrderIdInput(paramId)
-      fetchTrackedOrder(paramId, { isPoll: false, updateUrl: false })
-    }
-  }, [routeOrderId, searchParams, fetchTrackedOrder])
-
-  // Poll every 30s while viewing an active (non-Delivered, non-Cancelled) order
-  useEffect(() => {
-    const activeCode = trackedOrder?.trackingId || trackedOrder?.orderId
-    if (!activeCode || isTerminalOrderStatus(trackedOrder.orderStatus)) {
+    if (
+      !trackedOrder?.trackingCode ||
+      !verifiedCredentials ||
+      trackedOrder.retentionExpired ||
+      isTerminalOrderStatus(trackedOrder.orderStatus)
+    ) {
       return undefined
     }
-    const timer = window.setInterval(() => {
-      fetchTrackedOrder(activeCode, { isPoll: true, updateUrl: false })
-    }, POLL_INTERVAL_MS)
-    return () => window.clearInterval(timer)
-  }, [trackedOrder?.trackingId, trackedOrder?.orderId, trackedOrder?.orderStatus, fetchTrackedOrder])
+
+    let timer = null
+
+    const runPoll = () => {
+      if (typeof document !== 'undefined' && document.visibilityState === 'hidden') {
+        return
+      }
+      performTrackLookup(verifiedCredentials.code, verifiedCredentials.phoneLast4, {
+        isPoll: true,
+        updateUrl: false,
+      })
+    }
+
+    timer = window.setInterval(runPoll, POLL_INTERVAL_MS)
+
+    const handleVisibilityChange = () => {
+      if (document.visibilityState === 'visible') {
+        runPoll()
+      }
+    }
+    document.addEventListener('visibilitychange', handleVisibilityChange)
+
+    return () => {
+      if (timer) window.clearInterval(timer)
+      document.removeEventListener('visibilitychange', handleVisibilityChange)
+    }
+  }, [
+    trackedOrder?.trackingCode,
+    trackedOrder?.orderStatus,
+    trackedOrder?.retentionExpired,
+    verifiedCredentials,
+    performTrackLookup,
+  ])
 
   const handleSubmit = (e) => {
     e.preventDefault()
-    fetchTrackedOrder(orderIdInput, { isPoll: false, updateUrl: true })
+    performTrackLookup(codeInput, phoneLast4Input, { isPoll: false, updateUrl: true })
   }
 
-  const handleQuickPick = (id) => {
-    setOrderIdInput(id)
-    fetchTrackedOrder(id, { isPoll: false, updateUrl: true })
+  const handleQuickPick = (code) => {
+    setCodeInput(code)
+    setLegacyUrlWarning(false)
+    setErrorState(null)
+    if (/^\d{4}$/.test(phoneLast4Input)) {
+      performTrackLookup(code, phoneLast4Input, { isPoll: false, updateUrl: true })
+    } else {
+      phoneLast4Ref.current?.focus()
+    }
   }
 
   const handleDownloadPdf = async () => {
-    const activeCode = trackedOrder?.trackingId || trackedOrder?.orderId
-    if (!activeCode) return
+    if (!verifiedCredentials) return
     setDownloadingPdf(true)
     try {
-      await downloadOrderInvoicePdf(activeCode)
-      showToast?.('Invoice PDF downloaded.', 'success')
+      await downloadOrderInvoicePdf(verifiedCredentials.code, {
+        phoneLast4: verifiedCredentials.phoneLast4,
+      })
+      showToast?.('Invoice PDF downloaded.')
     } catch (err) {
-      showToast?.(err.message || 'Could not download invoice PDF.', 'error')
+      showToast?.(err.message || 'Could not download invoice PDF.')
     } finally {
       setDownloadingPdf(false)
     }
   }
 
-  const handleCopyId = async () => {
-    const activeCode = trackedOrder?.trackingId || trackedOrder?.orderId
-    if (!activeCode) return
-    const ok = await copyTextToClipboard(activeCode)
-    showToast?.(ok ? 'Track ID copied!' : 'Unable to copy Track ID.', ok ? 'success' : 'error')
+  const handleCopyCode = async () => {
+    if (!trackedOrder?.trackingCode) return
+    const ok = await copyTextToClipboard(trackedOrder.trackingCode)
+    showToast?.(ok ? 'Tracking code copied!' : 'Unable to copy tracking code.')
   }
 
   const handleCopyLink = async () => {
-    const activeCode = trackedOrder?.trackingId || trackedOrder?.orderId
-    if (!activeCode) return
-    const ok = await copyTextToClipboard(getTrackUrl(activeCode))
-    showToast?.(ok ? 'Tracking link copied!' : 'Unable to copy link.', ok ? 'success' : 'error')
+    if (!trackedOrder?.trackingCode) return
+    const ok = await copyTextToClipboard(getTrackUrl(trackedOrder.trackingCode))
+    showToast?.(ok ? 'Tracking link copied!' : 'Unable to copy tracking link.')
+  }
+
+  const handleReorder = () => {
+    if (!trackedOrder?.items) return
+    const { addedCount, skippedNames } = reorderItems(trackedOrder.items)
+    if (skippedNames.length > 0 && addedCount > 0) {
+      setReorderNote(
+        `Added ${addedCount} item(s) to your bag. Skipped out-of-stock/unavailable: ${skippedNames.join(', ')}.`
+      )
+    } else if (skippedNames.length > 0) {
+      setReorderNote(
+        `None of the items could be re-added (out of stock or unavailable): ${skippedNames.join(', ')}.`
+      )
+    } else if (addedCount > 0) {
+      navigate('/cart')
+    }
   }
 
   const steps = getOrderTrackingSteps(trackedOrder?.delivery?.method)
@@ -332,15 +301,7 @@ export default function TrackOrder() {
     String(trackedOrder?.orderStatus || '').trim().toLowerCase() === 'cancelled'
   const currentStep = mapOrderStatusToStep(trackedOrder?.orderStatus)
   const stepTimestamps = extractStepTimestamps(trackedOrder)
-
-  const combinedQuickIds = Array.from(
-    new Set([
-      ...recentIds,
-      ...ordersHistory
-        .map((o) => normalizeInputOrderId(o.trackingId || o.orderId))
-        .filter(Boolean),
-    ])
-  ).slice(0, 5)
+  const estimatedReadyText = formatEstimatedReadyNpt(trackedOrder?.estimatedReadyAt)
 
   return (
     <div className="min-h-screen flex flex-col">
@@ -350,40 +311,40 @@ export default function TrackOrder() {
             className="text-[11px] font-bold uppercase tracking-widest"
             style={{ color: 'var(--accent-terracotta)' }}
           >
-            Live Atelier Kitchen Status
+            Verified Guest Order Status
           </span>
           <h1 className="font-serif-editorial text-3xl sm:text-5xl font-bold mt-0.5">
             Track Your Order
           </h1>
           <p className="text-xs sm:text-sm mt-1.5" style={{ color: 'var(--text-secondary)' }}>
-            Enter your short Track ID (or Order ID) from your Baker&apos;s Den invoice to view
-            real-time kitchen and delivery progress.
+            Enter your tracking code and the last 4 digits of your checkout phone number to view
+            live kitchen progress.
           </p>
         </div>
 
-        {/* Lookup Form */}
+        {/* Verified Two-Field Lookup Form */}
         <form
           onSubmit={handleSubmit}
           className="atelier-card p-5 sm:p-6 mb-6"
-          aria-label="Track order lookup form"
+          aria-label="Track order verification form"
         >
-          <div className="flex flex-col sm:flex-row gap-3 items-stretch sm:items-end">
-            <div className="flex-1">
+          <div className="grid grid-cols-1 sm:grid-cols-12 gap-3 items-end">
+            <div className="sm:col-span-6">
               <label
-                htmlFor="track-order-id"
+                htmlFor="track-code-input"
                 className="block text-xs font-bold mb-1.5"
                 style={{ color: 'var(--text-primary)' }}
               >
-                Track ID or Order ID
+                Tracking Code
               </label>
               <input
-                id="track-order-id"
-                name="trackId"
+                id="track-code-input"
+                name="code"
                 type="text"
                 autoComplete="off"
-                value={orderIdInput}
-                onChange={(e) => setOrderIdInput(e.target.value)}
-                placeholder="e.g. TRK-7K3Q9X, 7K3Q9X, or BD-20260017"
+                value={codeInput}
+                onChange={(e) => setCodeInput(e.target.value)}
+                placeholder="e.g. BD-7K3Q9X"
                 aria-describedby="track-order-hint"
                 className="w-full min-h-[44px] px-4 py-2.5 rounded-xl border text-sm uppercase tracking-wider font-semibold"
                 style={{
@@ -394,13 +355,45 @@ export default function TrackOrder() {
               />
             </div>
 
-            <button
-              type="submit"
-              disabled={loading}
-              className="btn-primary-atelier min-h-[44px] px-7 py-2.5 text-sm inline-flex items-center justify-center cursor-pointer disabled:opacity-60 shrink-0"
-            >
-              {loading ? 'Checking…' : 'Track Order'}
-            </button>
+            <div className="sm:col-span-3">
+              <label
+                htmlFor="track-phone4-input"
+                className="block text-xs font-bold mb-1.5"
+                style={{ color: 'var(--text-primary)' }}
+              >
+                Phone Last 4 Digits
+              </label>
+              <input
+                ref={phoneLast4Ref}
+                id="track-phone4-input"
+                name="phoneLast4"
+                type="text"
+                inputMode="numeric"
+                maxLength={4}
+                autoComplete="off"
+                value={phoneLast4Input}
+                onChange={(e) =>
+                  setPhoneLast4Input(e.target.value.replace(/\D/g, '').slice(0, 4))
+                }
+                placeholder="e.g. 4567"
+                className="w-full min-h-[44px] px-4 py-2.5 rounded-xl border text-sm tracking-widest font-bold text-center"
+                style={{
+                  backgroundColor: '#fff',
+                  borderColor: 'var(--border-card)',
+                  color: 'var(--text-primary)',
+                }}
+              />
+            </div>
+
+            <div className="sm:col-span-3">
+              <button
+                type="submit"
+                disabled={loading}
+                className="btn-primary-atelier w-full min-h-[44px] px-5 py-2.5 text-sm inline-flex items-center justify-center cursor-pointer disabled:opacity-60"
+              >
+                {loading ? 'Checking…' : 'Track Order'}
+              </button>
+            </div>
           </div>
 
           <p
@@ -408,36 +401,72 @@ export default function TrackOrder() {
             className="text-xs mt-2"
             style={{ color: 'var(--text-muted)' }}
           >
-            Your Track ID (e.g. <strong>TRK-7K3Q9X</strong> or just <strong>7K3Q9X</strong>) and
-            Order ID are printed on your invoice.
+            Your tracking code (e.g. <strong>BD-7K3Q9X</strong>) is printed on your invoice or
+            confirmation page.
           </p>
 
-          {combinedQuickIds.length > 0 && (
-            <div className="mt-4 pt-3.5 border-t flex flex-wrap items-center gap-2" style={{ borderColor: 'var(--border-light)' }}>
+          {ordersHistory.length > 0 && (
+            <div
+              className="mt-4 pt-3.5 border-t flex flex-wrap items-center gap-2"
+              style={{ borderColor: 'var(--border-light)' }}
+            >
               <span className="text-[11px] font-bold" style={{ color: 'var(--text-secondary)' }}>
-                Your recent orders:
+                Saved on this device:
               </span>
-              {combinedQuickIds.map((recentId) => (
-                <button
-                  key={recentId}
-                  type="button"
-                  onClick={() => handleQuickPick(recentId)}
-                  className="btn-pill-toggle min-h-[44px] sm:min-h-[34px] px-3 py-1.5 text-[11px] font-bold border cursor-pointer"
+              {ordersHistory.slice(0, 5).map((entry) => (
+                <div
+                  key={entry.trackingCode}
+                  className="inline-flex items-center rounded-full border overflow-hidden"
                   style={{
                     backgroundColor:
-                      (trackedOrder?.trackingId || trackedOrder?.orderId) === recentId
+                      trackedOrder?.trackingCode === entry.trackingCode
                         ? 'var(--bg-card-selected)'
                         : 'var(--bg-pill)',
                     borderColor:
-                      (trackedOrder?.trackingId || trackedOrder?.orderId) === recentId
+                      trackedOrder?.trackingCode === entry.trackingCode
                         ? 'var(--border-selected)'
                         : 'var(--border-card)',
-                    color: 'var(--accent-brown)',
                   }}
                 >
-                  {recentId}
-                </button>
+                  <button
+                    type="button"
+                    onClick={() => handleQuickPick(entry.trackingCode)}
+                    className="min-h-[44px] sm:min-h-[34px] pl-3 pr-2 py-1 text-[11px] font-bold cursor-pointer"
+                    style={{ color: 'var(--accent-brown)' }}
+                  >
+                    {entry.trackingCode}
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      removeOrderFromDevice(entry.trackingCode)
+                      showToast(`Removed ${entry.trackingCode} from this device.`)
+                    }}
+                    aria-label={`Remove ${entry.trackingCode} from this device`}
+                    title="Remove from this device"
+                    className="min-h-[44px] sm:min-h-[34px] min-w-[36px] px-2 text-xs font-bold cursor-pointer hover:bg-[#f7d8c9]"
+                    style={{ color: 'var(--text-muted)' }}
+                  >
+                    ✕
+                  </button>
+                </div>
               ))}
+            </div>
+          )}
+
+          {legacyUrlWarning && !trackedOrder && (
+            <div
+              role="note"
+              className="mt-4 px-4 py-3 rounded-xl border text-xs"
+              style={{
+                backgroundColor: '#fef7ea',
+                borderColor: '#f3d7a4',
+                color: '#92400e',
+              }}
+            >
+              It looks like you opened or entered an older order/QR format. Please enter the new{' '}
+              <strong>BD-XXXXXX</strong> tracking code printed on your latest Baker&rsquo;s Den
+              invoice.
             </div>
           )}
 
@@ -457,37 +486,90 @@ export default function TrackOrder() {
           )}
         </form>
 
-        {/* Loading State */}
+        {/* Loading Skeleton */}
         {loading && !trackedOrder && (
           <div className="atelier-card p-8 text-center" aria-live="polite">
             <p className="font-serif-editorial text-2xl font-bold animate-pulse">
-              Looking up your order&hellip;
+              Verifying and loading your order&hellip;
             </p>
           </div>
         )}
 
-        {/* Order Details & Live Stepper */}
-        {trackedOrder && (
+        {/* Retention Expired (> 30 days after delivery) */}
+        {trackedOrder?.retentionExpired && (
+          <section className="atelier-card p-6 sm:p-8 text-center space-y-3">
+            <span
+              className="inline-block px-3.5 py-1 rounded-full text-xs font-bold"
+              style={{ backgroundColor: 'var(--success-bg)', color: 'var(--success-color)' }}
+            >
+              Delivered
+            </span>
+            <h2 className="font-serif-editorial text-3xl font-bold">
+              {trackedOrder.trackingCode}
+            </h2>
+            <p className="text-xs sm:text-sm" style={{ color: 'var(--text-secondary)' }}>
+              This order was delivered on{' '}
+              <strong>{formatDateNpt(trackedOrder.deliveredAt)} NPT</strong>. Detailed item and
+              delivery information is automatically archived after{' '}
+              {trackedOrder.retentionDays || 30} days for customer privacy.
+            </p>
+            <div className="pt-2">
+              <Link
+                to="/contact"
+                className="btn-pill-toggle min-h-[44px] px-5 py-2.5 text-xs font-bold border inline-flex items-center justify-center"
+                style={{
+                  backgroundColor: 'var(--bg-card)',
+                  borderColor: 'var(--border-selected)',
+                  color: 'var(--accent-brown)',
+                }}
+              >
+                Need help? Contact us &rarr;
+              </Link>
+            </div>
+          </section>
+        )}
+
+        {/* Full Live Tracking View */}
+        {trackedOrder && !trackedOrder.retentionExpired && (
           <div className="space-y-6">
             {/* Header Card */}
-            <section className="atelier-card p-5 sm:p-6">
+            <section className="atelier-card p-5 sm:p-6 space-y-4">
               <div className="flex flex-col sm:flex-row sm:items-start justify-between gap-4">
                 <div>
-                  <span
-                    className="inline-block px-3 py-1 rounded-full text-[11px] font-bold uppercase tracking-wider mb-2"
-                    style={{
-                      backgroundColor: isCancelled ? '#fdf2f2' : 'var(--bg-pill)',
-                      color: isCancelled ? 'var(--error-color)' : 'var(--accent-brown)',
-                    }}
-                  >
-                    {trackedOrder.orderStatus}
-                  </span>
+                  <div className="flex flex-wrap items-center gap-2 mb-2">
+                    <span
+                      className="inline-block px-3 py-1 rounded-full text-[11px] font-bold uppercase tracking-wider"
+                      style={{
+                        backgroundColor: isCancelled ? '#fdf2f2' : 'var(--bg-pill)',
+                        color: isCancelled ? 'var(--error-color)' : 'var(--accent-brown)',
+                      }}
+                    >
+                      Order: {trackedOrder.orderStatus}
+                    </span>
+                    <span
+                      className="inline-block px-3 py-1 rounded-full text-[11px] font-bold uppercase tracking-wider"
+                      style={{
+                        backgroundColor:
+                          trackedOrder.payment?.status === 'Paid'
+                            ? 'var(--success-bg)'
+                            : trackedOrder.payment?.status === 'Failed'
+                              ? '#fdf2f2'
+                              : '#fef7ea',
+                        color:
+                          trackedOrder.payment?.status === 'Paid'
+                            ? 'var(--success-color)'
+                            : trackedOrder.payment?.status === 'Failed'
+                              ? 'var(--error-color)'
+                              : '#92400e',
+                      }}
+                    >
+                      Payment: {trackedOrder.payment?.status || 'Pay at Handover'}
+                    </span>
+                  </div>
+
                   <h2 className="font-serif-editorial text-2xl sm:text-3xl font-bold break-all">
-                    {trackedOrder.trackingId || trackedOrder.orderId}
+                    {trackedOrder.trackingCode}
                   </h2>
-                  <p className="text-xs font-semibold mt-0.5" style={{ color: 'var(--accent-brown)' }}>
-                    Order ID: {trackedOrder.orderId}
-                  </p>
                   <p className="text-xs mt-1" style={{ color: 'var(--text-secondary)' }}>
                     Ordered on {formatDateNpt(trackedOrder.createdAt)} NPT
                   </p>
@@ -495,7 +577,7 @@ export default function TrackOrder() {
                     <p className="text-[11px] mt-1" style={{ color: 'var(--text-muted)' }}>
                       {refreshing
                         ? 'Refreshing live status…'
-                        : `Auto-updates every 30s${
+                        : `Auto-updates every 30s while this tab is active${
                             lastSyncedAt
                               ? ` • Last checked ${lastSyncedAt.toLocaleTimeString('en-IN', {
                                   hour: '2-digit',
@@ -519,7 +601,7 @@ export default function TrackOrder() {
                   </button>
                   <button
                     type="button"
-                    onClick={handleCopyId}
+                    onClick={handleCopyCode}
                     className="btn-pill-toggle min-h-[44px] px-3.5 py-2 text-xs font-bold border inline-flex items-center justify-center cursor-pointer"
                     style={{
                       backgroundColor: 'var(--bg-card)',
@@ -527,7 +609,7 @@ export default function TrackOrder() {
                       color: 'var(--accent-brown)',
                     }}
                   >
-                    Copy Track ID
+                    Copy Code
                   </button>
                   <button
                     type="button"
@@ -541,8 +623,70 @@ export default function TrackOrder() {
                   >
                     Copy Tracking Link
                   </button>
+                  {trackedOrder.orderStatus === 'Delivered' && (
+                    <button
+                      type="button"
+                      onClick={handleReorder}
+                      className="btn-pill-toggle min-h-[44px] px-4 py-2 text-xs font-bold border inline-flex items-center justify-center cursor-pointer"
+                      style={{
+                        backgroundColor: 'var(--bg-pill)',
+                        borderColor: 'var(--border-selected)',
+                        color: 'var(--accent-brown)',
+                      }}
+                    >
+                      ↻ Reorder
+                    </button>
+                  )}
                 </div>
               </div>
+
+              {estimatedReadyText && !isCancelled && trackedOrder.orderStatus !== 'Delivered' && (
+                <div
+                  className="px-4 py-3 rounded-2xl border text-xs font-semibold flex items-center gap-2"
+                  style={{
+                    backgroundColor: 'var(--bg-subtle)',
+                    borderColor: 'var(--border-selected)',
+                    color: 'var(--accent-brown)',
+                  }}
+                >
+                  <span aria-hidden="true">🕒</span>
+                  <span>
+                    Estimated ready: <strong>{estimatedReadyText}</strong> (Nepal Time)
+                  </span>
+                </div>
+              )}
+
+              {trackedOrder.payment?.status === 'Failed' && (
+                <div
+                  role="alert"
+                  className="px-4 py-3 rounded-2xl border text-xs font-semibold"
+                  style={{
+                    backgroundColor: '#fdf2f2',
+                    borderColor: '#f1c4c4',
+                    color: 'var(--error-color)',
+                  }}
+                >
+                  Payment is currently marked as Failed. Please settle at handover or contact our
+                  bakery desk if you believe this is an error.
+                </div>
+              )}
+
+              {reorderNote && (
+                <div
+                  role="status"
+                  className="px-4 py-3 rounded-2xl border text-xs font-semibold"
+                  style={{
+                    backgroundColor: '#fef7ea',
+                    borderColor: '#f3d7a4',
+                    color: '#92400e',
+                  }}
+                >
+                  {reorderNote}{' '}
+                  <Link to="/cart" className="underline font-bold">
+                    View Bag &rarr;
+                  </Link>
+                </div>
+              )}
             </section>
 
             {/* Progress Tracker via Stepper.jsx */}
@@ -574,7 +718,7 @@ export default function TrackOrder() {
                   </p>
                   <p>
                     <strong style={{ color: 'var(--text-primary)' }}>Location:</strong>{' '}
-                    {trackedOrder.delivery?.areaSummary || trackedOrder.delivery?.locationSummary || '—'}
+                    {trackedOrder.delivery?.areaSummary || '—'}
                   </p>
                   <p>
                     <strong style={{ color: 'var(--text-primary)' }}>Customer:</strong>{' '}
@@ -619,7 +763,7 @@ export default function TrackOrder() {
                       <span className="font-bold shrink-0">
                         ₹
                         {Number(
-                          item.lineTotal ?? Number(item.unitPrice || 0) * Number(item.quantity || 1)
+                          item.lineTotal ?? Number(item.price || 0) * Number(item.quantity || 1)
                         ).toLocaleString('en-IN')}
                       </span>
                     </li>

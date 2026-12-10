@@ -1,14 +1,12 @@
 import express from 'express';
 import crypto from 'crypto';
-import mongoose from 'mongoose';
-import Order from '../models/Order.js';
 import {
   store,
   withStoreLock,
-  isValidOrderIdFormat,
-  isValidTrackIdFormat,
-  normalizeTrackCode,
+  isValidPublicTrackingCode,
+  timingSafePhoneLast4Match,
 } from '../data/store.js';
+import { TRACKING_CONFIG } from '../config/trackingConfig.js';
 import { couponRateLimiter, trackAndInvoiceRateLimiter } from '../middleware/auth.js';
 import { generateOrderInvoicePdf } from '../services/invoiceService.js';
 import {
@@ -24,67 +22,12 @@ const router = express.Router();
 
 export { FREE_DELIVERY_THRESHOLD, STANDARD_DELIVERY_FEE, TAX_RATE };
 
-function isMongoConnected() {
-  return mongoose.connection.readyState === 1;
+function saveOrderRecord(orderData) {
+  return store.saveOrder(orderData);
 }
 
-async function saveOrderRecord(orderData) {
-  store.saveOrder(orderData);
-  if (isMongoConnected()) {
-    try {
-      await Order.findOneAndUpdate({ orderId: orderData.orderId }, orderData, {
-        upsert: true,
-        new: true,
-      });
-    } catch {
-      // keep in store on DB error
-    }
-  }
-  return orderData;
-}
-
-async function findOrderById(orderId) {
-  if (!isValidOrderIdFormat(orderId)) return null;
-  const fromStore = store.getOrderById(orderId);
-  if (fromStore) return fromStore;
-  if (isMongoConnected()) {
-    try {
-      const cleanId = String(orderId || '').trim().toUpperCase();
-      const doc = await Order.findOne({ orderId: cleanId }).lean();
-      if (doc) {
-        store.saveOrder(doc);
-        return doc;
-      }
-    } catch {
-      // ignore
-    }
-  }
-  return null;
-}
-
-async function findOrderByTrackingId(rawTrackId) {
-  if (!isValidTrackIdFormat(rawTrackId)) return null;
-  const fromStore = store.getOrderByTrackingId(rawTrackId);
-  if (fromStore) return fromStore;
-  if (isMongoConnected()) {
-    try {
-      const code = normalizeTrackCode(rawTrackId);
-      const cleanFull = `TRK-${code}`;
-      const doc = await Order.findOne({
-        $or: [
-          { trackingId: cleanFull },
-          { trackingId: String(rawTrackId || '').trim().toUpperCase() },
-        ],
-      }).lean();
-      if (doc) {
-        store.saveOrder(doc);
-        return doc;
-      }
-    } catch {
-      // ignore
-    }
-  }
-  return null;
+function findOrderForPayment(idOrCode) {
+  return store.getOrderByTrackingCode(idOrCode) || store.getOrderById(idOrCode);
 }
 
 function maskPhoneNumber(rawPhone) {
@@ -110,12 +53,71 @@ function maskDeliveryLocation(delivery = {}) {
   return [area, city].filter(Boolean).join(', ') || 'Kathmandu Valley';
 }
 
-function toPublicTrackOrder(order) {
+function toCheckoutReceiptOrder(order) {
   return {
-    orderId: order.orderId,
-    trackingId: order.trackingId || order.orderId,
+    trackingCode: order.trackingId,
     createdAt: order.createdAt,
+    estimatedReadyAt: order.estimatedReadyAt || null,
+    items: order.items,
+    customer: order.customer,
+    delivery: order.delivery,
+    gift: order.gift,
+    payment: {
+      method: order.payment?.method || 'cod',
+      provider: order.payment?.provider || 'cod',
+      status: order.payment?.status || 'Pending Payment',
+      gatewayOrderId: order.payment?.gatewayOrderId || '',
+      transactionId: order.payment?.transactionId || '',
+    },
+    couponCode: order.couponCode || '',
+    discountAmount: Number(order.discountAmount || 0),
+    coupon: order.coupon || { code: '', discountAmount: 0 },
+    totals: order.totals,
     orderStatus: order.orderStatus || 'Placed',
+    statusHistory: (order.statusHistory || [])
+      .filter((e) => !e.field || e.field === 'orderStatus')
+      .map((entry) => ({
+        status: entry.to || entry.status || '',
+        changedBy: entry.changedBy || 'system',
+        changedAt: entry.changedAt || entry.timestamp || null,
+      })),
+  };
+}
+
+function getDeliveredTimestamp(order) {
+  const history = Array.isArray(order.statusHistory) ? order.statusHistory : [];
+  for (let i = history.length - 1; i >= 0; i -= 1) {
+    const entry = history[i];
+    if ((!entry.field || entry.field === 'orderStatus') && (entry.status || entry.to) === 'Delivered') {
+      return entry.changedAt || entry.timestamp || order.updatedAt || order.createdAt;
+    }
+  }
+  return order.updatedAt || order.createdAt;
+}
+
+function toPublicTrackOrder(order) {
+  const retentionDays = Number(TRACKING_CONFIG.retentionDaysAfterDelivery) || 30;
+  if (order.orderStatus === 'Delivered') {
+    const deliveredIso = getDeliveredTimestamp(order);
+    const deliveredMs = new Date(deliveredIso).getTime();
+    if (!Number.isNaN(deliveredMs) && Date.now() - deliveredMs > retentionDays * 86400000) {
+      return {
+        trackingCode: order.trackingId,
+        orderStatus: 'Delivered',
+        deliveredAt: deliveredIso,
+        retentionExpired: true,
+        retentionDays,
+      };
+    }
+  }
+
+  return {
+    trackingCode: order.trackingId,
+    createdAt: order.createdAt,
+    updatedAt: order.updatedAt || order.createdAt,
+    orderStatus: order.orderStatus || 'Placed',
+    estimatedReadyAt: order.estimatedReadyAt || null,
+    retentionExpired: false,
     customer: {
       name: maskCustomerDisplayName(order.customer?.name),
       maskedPhone: maskPhoneNumber(order.customer?.phone),
@@ -150,10 +152,13 @@ function toPublicTrackOrder(order) {
       method: order.payment?.method || 'cod',
       status: order.payment?.status || 'Pending Payment',
     },
-    statusHistory: (order.statusHistory || []).map((entry) => ({
-      status: entry.to || entry.status || '',
-      timestamp: entry.changedAt || entry.timestamp || null,
-    })),
+    statusHistory: (order.statusHistory || [])
+      .filter((entry) => !entry.field || entry.field === 'orderStatus')
+      .map((entry) => ({
+        status: entry.to || entry.status || '',
+        changedBy: entry.changedBy || 'staff',
+        changedAt: entry.changedAt || entry.timestamp || null,
+      })),
   };
 }
 
@@ -269,7 +274,9 @@ router.post('/orders/checkout', async (req, res) => {
       if (idempotencyKey) {
         for (const existing of store.getOrders()) {
           if (existing.idempotencyKey === idempotencyKey) {
-            return res.status(200).json({ orderId: existing.orderId, order: existing });
+            return res
+              .status(200)
+              .json({ trackingCode: existing.trackingId, order: toCheckoutReceiptOrder(existing) });
           }
         }
       }
@@ -352,8 +359,9 @@ router.post('/orders/checkout', async (req, res) => {
       }
 
       const orderId = store.nextOrderId();
-      const trackingId = store.nextTrackingId();
+      const trackingId = store.nextTrackingCode();
       const isCod = paymentMethod === 'cod';
+      const nowIso = new Date().toISOString();
       const hasRazorpayKeys = Boolean(
         process.env.RAZORPAY_KEY_ID && process.env.RAZORPAY_KEY_SECRET
       );
@@ -406,7 +414,7 @@ router.post('/orders/checkout', async (req, res) => {
           provider: isCod ? 'cod' : hasRazorpayKeys ? 'razorpay' : 'demo',
           status: isCod ? 'Pay at Handover' : 'Pending Payment',
           gatewayOrderId: '',
-          transactionId: isCod ? `COD-${orderId}` : '',
+          transactionId: isCod ? `COD-${trackingId}` : '',
         },
         couponCode: appliedCoupon?.code || '',
         discountAmount: totals.discount,
@@ -415,28 +423,31 @@ router.post('/orders/checkout', async (req, res) => {
           discountAmount: totals.discount,
         },
         totals,
+        estimatedReadyAt: null,
         orderStatus: isCod ? 'Confirmed' : 'Placed',
         statusHistory: [
           {
             status: 'Placed',
-            timestamp: new Date().toISOString(),
-            note: 'Order received at Baker’s Den Atelier.',
+            changedBy: 'customer',
+            changedAt: nowIso,
           },
           ...(isCod
             ? [
                 {
                   status: 'Confirmed',
-                  timestamp: new Date().toISOString(),
-                  note: 'Confirmed for Cash on Delivery / Pay at Pickup.',
+                  changedBy: 'system',
+                  changedAt: nowIso,
                 },
               ]
             : []),
         ],
-        createdAt: new Date().toISOString(),
+        createdAt: nowIso,
       };
 
-      await saveOrderRecord(newOrder);
-      return res.status(201).json({ orderId, trackingId, order: newOrder });
+      saveOrderRecord(newOrder);
+      return res
+        .status(201)
+        .json({ trackingCode: trackingId, order: toCheckoutReceiptOrder(newOrder) });
     });
   } catch (err) {
     return res.status(500).json({ message: err.message || 'Failed to create order.' });
@@ -447,8 +458,8 @@ router.post('/orders/checkout', async (req, res) => {
 router.post('/payments/create', async (req, res) => {
   try {
     return await withStoreLock(async () => {
-      const { orderId, method } = req.body || {};
-      const order = await findOrderById(orderId);
+      const { orderId, trackingCode, method } = req.body || {};
+      const order = findOrderForPayment(trackingCode || orderId);
       if (!order) {
         return res
           .status(404)
@@ -534,7 +545,7 @@ router.post('/payments/create', async (req, res) => {
               gatewayOrderId: rpOrder.id,
               amount: amountPaise,
               currency: 'INR',
-              orderId: order.orderId,
+              trackingCode: order.trackingId,
               method: method || order.payment.method,
             });
           }
@@ -543,17 +554,17 @@ router.post('/payments/create', async (req, res) => {
         }
       }
 
-      const demoGatewayOrderId = `order_demo_${order.orderId}_${Date.now()}`;
+      const demoGatewayOrderId = `order_demo_${order.trackingId}_${Date.now()}`;
       order.payment.provider = 'demo';
       order.payment.gatewayOrderId = demoGatewayOrderId;
-      await saveOrderRecord(order);
+      saveOrderRecord(order);
 
       return res.json({
         provider: 'demo',
         gatewayOrderId: demoGatewayOrderId,
         amount: amountPaise,
         currency: 'INR',
-        orderId: order.orderId,
+        trackingCode: order.trackingId,
         method: method || order.payment.method,
       });
     });
@@ -570,6 +581,7 @@ router.post('/payments/verify', async (req, res) => {
     return await withStoreLock(async () => {
       const {
         orderId,
+        trackingCode,
         provider,
         razorpay_order_id,
         razorpay_payment_id,
@@ -577,7 +589,7 @@ router.post('/payments/verify', async (req, res) => {
         demoOutcome,
       } = req.body || {};
 
-      const order = await findOrderById(orderId);
+      const order = findOrderForPayment(trackingCode || orderId);
       if (!order) {
         return res
           .status(404)
@@ -591,53 +603,47 @@ router.post('/payments/verify', async (req, res) => {
           .digest('hex');
 
         if (expectedSig !== razorpay_signature) {
-          order.payment.status = 'Failed';
-          store.releaseCouponRedemptionForOrder(order.orderId, 'Payment signature failed');
-          await saveOrderRecord(order);
+          store.changeOrderStatus(order.orderId, {
+            paymentStatus: 'Failed',
+            changedBy: 'payment-gateway',
+          });
           return res.status(400).json({
             verified: false,
             message: 'Payment signature verification failed. Please retry.',
-            order,
+            order: toCheckoutReceiptOrder(order),
           });
         }
 
-        order.payment.status = 'Paid';
         order.payment.transactionId = razorpay_payment_id;
-        order.orderStatus = 'Confirmed';
-        order.statusHistory.push({
-          status: 'Confirmed',
-          timestamp: new Date().toISOString(),
-          note: `Online payment verified (${razorpay_payment_id}).`,
+        store.changeOrderStatus(order.orderId, {
+          orderStatus: 'Confirmed',
+          paymentStatus: 'Paid',
+          changedBy: 'payment-gateway',
         });
-        store.confirmCouponRedemptionForOrder(order.orderId);
-        await saveOrderRecord(order);
-        return res.json({ verified: true, order });
+        return res.json({ verified: true, order: toCheckoutReceiptOrder(order) });
       }
 
       if (demoOutcome === 'fail') {
-        order.payment.status = 'Failed';
-        store.releaseCouponRedemptionForOrder(order.orderId, 'Payment failed');
-        await saveOrderRecord(order);
+        store.changeOrderStatus(order.orderId, {
+          paymentStatus: 'Failed',
+          changedBy: 'payment-gateway',
+        });
         return res.status(400).json({
           verified: false,
           message:
             'Simulated demo payment failure. Your bag is intact—you can retry payment.',
-          order,
+          order: toCheckoutReceiptOrder(order),
         });
       }
 
       const demoTxnId = `pay_demo_${Math.floor(100000 + Math.random() * 900000)}`;
-      order.payment.status = 'Paid';
       order.payment.transactionId = demoTxnId;
-      order.orderStatus = 'Confirmed';
-      order.statusHistory.push({
-        status: 'Confirmed',
-        timestamp: new Date().toISOString(),
-        note: `Demo payment confirmed (${demoTxnId}).`,
+      store.changeOrderStatus(order.orderId, {
+        orderStatus: 'Confirmed',
+        paymentStatus: 'Paid',
+        changedBy: 'payment-gateway',
       });
-      store.confirmCouponRedemptionForOrder(order.orderId);
-      await saveOrderRecord(order);
-      return res.json({ verified: true, order });
+      return res.json({ verified: true, order: toCheckoutReceiptOrder(order) });
     });
   } catch (err) {
     return res
@@ -646,45 +652,63 @@ router.post('/payments/verify', async (req, res) => {
   }
 });
 
-async function findOrderForPublicTrack(rawId) {
-  return (await findOrderByTrackingId(rawId)) || (await findOrderById(rawId));
+const GENERIC_TRACK_NOT_FOUND =
+  "We couldn't find an order with those details. Please check your invoice.";
+
+async function verifyPublicOrderAccess(code, phoneLast4) {
+  const lockState = store.checkTrackingCodeLockout(code);
+  if (lockState.locked) {
+    return {
+      status: 429,
+      message: `Too many failed verification attempts for this code. Please wait ${lockState.minutesLeft} minute(s) before trying again.`,
+    };
+  }
+
+  const order = isValidPublicTrackingCode(code) ? store.getOrderByTrackingCode(code) : null;
+  const phoneValid = Boolean(order) && timingSafePhoneLast4Match(order, phoneLast4);
+
+  if (!order || !phoneValid) {
+    const failRes = await withStoreLock(() => store.recordTrackingCodeFailure(code));
+    if (failRes.locked) {
+      return {
+        status: 429,
+        message: `Too many failed verification attempts for this code. Please wait ${failRes.minutesLeft} minute(s) before trying again.`,
+      };
+    }
+    return { status: 404, message: GENERIC_TRACK_NOT_FOUND };
+  }
+
+  await withStoreLock(() => store.clearTrackingCodeFailures(code));
+  return { status: 200, order };
 }
 
-const GENERIC_TRACK_NOT_FOUND =
-  "We couldn't find an order with that ID or Track ID. Please check your invoice.";
-
-// GET /api/orders/track/:id (Public guest order tracking by Track ID or Order ID — masked PII, rate-limited)
-router.get('/orders/track/:orderId', trackAndInvoiceRateLimiter, async (req, res) => {
+// POST /api/orders/track (Public guest tracking: random BD-XXXXXX code + phone last 4, timing-safe + dual rate limit)
+router.post('/orders/track', trackAndInvoiceRateLimiter, async (req, res) => {
   try {
-    const rawId = req.params.orderId;
-    if (!isValidTrackIdFormat(rawId) && !isValidOrderIdFormat(rawId)) {
-      return res.status(404).json({ message: GENERIC_TRACK_NOT_FOUND });
+    const { code, phoneLast4 } = req.body || {};
+    const verified = await verifyPublicOrderAccess(code, phoneLast4);
+    if (verified.status !== 200) {
+      return res.status(verified.status).json({ message: verified.message });
     }
-    const order = await findOrderForPublicTrack(rawId);
-    if (!order) {
-      return res.status(404).json({ message: GENERIC_TRACK_NOT_FOUND });
-    }
-    return res.json({ order: toPublicTrackOrder(order) });
+    return res.json({ order: toPublicTrackOrder(verified.order) });
   } catch {
     return res.status(500).json({ message: 'Unable to check order status right now.' });
   }
 });
 
-// GET /api/orders/:id/invoice (Rate-limited server-generated PDF invoice via Track ID or Order ID)
-router.get('/orders/:orderId/invoice', trackAndInvoiceRateLimiter, async (req, res) => {
+// POST /api/orders/invoice (Public PDF download with identical tracking code + phone last 4 verification)
+router.post('/orders/invoice', trackAndInvoiceRateLimiter, async (req, res) => {
   try {
-    const rawId = req.params.orderId;
-    if (!isValidTrackIdFormat(rawId) && !isValidOrderIdFormat(rawId)) {
-      return res.status(404).json({ message: GENERIC_TRACK_NOT_FOUND });
+    const { code, phoneLast4 } = req.body || {};
+    const verified = await verifyPublicOrderAccess(code, phoneLast4);
+    if (verified.status !== 200) {
+      return res.status(verified.status).json({ message: verified.message });
     }
-    const order = await findOrderForPublicTrack(rawId);
-    if (!order) {
-      return res.status(404).json({ message: GENERIC_TRACK_NOT_FOUND });
-    }
+    const order = verified.order;
     const originHeader = req.get('origin') || process.env.CLIENT_ORIGIN || 'http://localhost:5173';
     const pdfBuffer = await generateOrderInvoicePdf(order, { clientOrigin: originHeader });
     res.setHeader('Content-Type', 'application/pdf');
-    res.setHeader('Content-Disposition', `attachment; filename="Invoice-${order.orderId}.pdf"`);
+    res.setHeader('Content-Disposition', `attachment; filename="Invoice-${order.trackingId}.pdf"`);
     res.setHeader('Cache-Control', 'no-store');
     return res.send(pdfBuffer);
   } catch {
@@ -692,27 +716,23 @@ router.get('/orders/:orderId/invoice', trackAndInvoiceRateLimiter, async (req, r
   }
 });
 
-// GET /api/orders/:id (Masked public response via Track ID or Order ID — never exposes full PII)
-router.get('/orders/:orderId', trackAndInvoiceRateLimiter, async (req, res) => {
-  try {
-    const rawId = req.params.orderId;
-    if (!isValidTrackIdFormat(rawId) && !isValidOrderIdFormat(rawId)) {
-      return res.status(404).json({ message: GENERIC_TRACK_NOT_FOUND });
-    }
-    const order = await findOrderForPublicTrack(rawId);
-    if (!order) {
-      return res.status(404).json({ message: GENERIC_TRACK_NOT_FOUND });
-    }
-    return res.json({ order: toPublicTrackOrder(order) });
-  } catch {
-    return res.status(500).json({ message: 'Unable to load order details right now.' });
-  }
+// Reject unverified GET tracking / invoice / orderId endpoints with generic 404
+router.get('/orders/track/:orderId', trackAndInvoiceRateLimiter, (_req, res) => {
+  return res.status(404).json({ message: GENERIC_TRACK_NOT_FOUND });
+});
+
+router.get('/orders/:orderId/invoice', trackAndInvoiceRateLimiter, (_req, res) => {
+  return res.status(404).json({ message: GENERIC_TRACK_NOT_FOUND });
+});
+
+router.get('/orders/:orderId', trackAndInvoiceRateLimiter, (_req, res) => {
+  return res.status(404).json({ message: GENERIC_TRACK_NOT_FOUND });
 });
 
 // Public listing/searching of orders is disabled for privacy
 router.get('/orders', (_req, res) => {
   return res.status(403).json({
-    message: 'Public order search is disabled. Please enter your Track ID on the Track page.',
+    message: 'Public order search is disabled. Please enter your tracking details on the Track page.',
   });
 });
 

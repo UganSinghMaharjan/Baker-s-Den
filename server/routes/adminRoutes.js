@@ -15,6 +15,7 @@ import {
   requireAdmin,
 } from '../middleware/auth.js';
 import { store, withStoreLock } from '../data/store.js';
+import { TRACKING_CONFIG } from '../config/trackingConfig.js';
 import { generateOrderInvoicePdf } from '../services/invoiceService.js';
 
 const router = express.Router();
@@ -194,7 +195,10 @@ router.get('/orders/:orderId/invoice', async (req, res) => {
     const originHeader = req.get('origin') || process.env.CLIENT_ORIGIN || 'http://localhost:5173';
     const pdfBuffer = await generateOrderInvoicePdf(order, { clientOrigin: originHeader });
     res.setHeader('Content-Type', 'application/pdf');
-    res.setHeader('Content-Disposition', `attachment; filename="Invoice-${order.orderId}.pdf"`);
+    res.setHeader(
+      'Content-Disposition',
+      `attachment; filename="Invoice-${order.trackingId || order.orderId}.pdf"`
+    );
     res.setHeader('Cache-Control', 'no-store');
     return res.send(pdfBuffer);
   } catch {
@@ -204,20 +208,26 @@ router.get('/orders/:orderId/invoice', async (req, res) => {
 
 // PATCH /api/admin/orders/:orderId/status
 router.patch('/orders/:orderId/status', async (req, res) => {
-  const allowedStatuses = [
-    'Placed',
-    'Confirmed',
-    'Baking',
-    'Out for Delivery',
-    'Delivered',
-    'Cancelled',
-  ];
-  const { orderStatus, paymentStatus } = req.body || {};
-  if (orderStatus && !allowedStatuses.includes(orderStatus)) {
+  const { orderStatus, paymentStatus, estimatedReadyAt } = req.body || {};
+  if (orderStatus && !TRACKING_CONFIG.orderStatuses.includes(orderStatus)) {
     return res.status(400).json({ message: 'Invalid order status value.' });
   }
+  if (paymentStatus && !TRACKING_CONFIG.paymentStatuses.includes(paymentStatus)) {
+    return res.status(400).json({ message: 'Invalid payment status value.' });
+  }
+  if (estimatedReadyAt !== undefined && estimatedReadyAt !== null && estimatedReadyAt !== '') {
+    const parsed = new Date(estimatedReadyAt);
+    if (Number.isNaN(parsed.getTime())) {
+      return res.status(400).json({ message: 'Invalid estimatedReadyAt date/time.' });
+    }
+  }
   const updated = await withStoreLock(() =>
-    store.updateOrderStatus(req.params.orderId, orderStatus, paymentStatus)
+    store.changeOrderStatus(req.params.orderId, {
+      orderStatus,
+      paymentStatus,
+      estimatedReadyAt,
+      changedBy: req.admin?.email || 'staff',
+    })
   );
   if (!updated) {
     return res.status(404).json({ message: 'Order not found.' });

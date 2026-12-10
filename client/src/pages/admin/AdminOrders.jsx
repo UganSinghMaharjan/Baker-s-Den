@@ -1,6 +1,10 @@
 import { useState, useEffect, useMemo } from 'react'
 import api, { downloadOrderInvoicePdf } from '../../services/api'
 import { useShop } from '../../context/ShopContext'
+import {
+  buildAdminWhatsAppNotifyUrl,
+  formatEstimatedReadyNpt,
+} from '../../config/trackingConfig'
 
 const ORDER_STATUSES = [
   'Placed',
@@ -19,7 +23,7 @@ const PAYMENT_STATUSES = [
 ]
 
 export default function AdminOrders() {
-  const { showToast, saveOrderToHistory } = useShop()
+  const { showToast } = useShop()
   const [orders, setOrders] = useState([])
   const [loading, setLoading] = useState(true)
   const [search, setSearch] = useState('')
@@ -28,6 +32,31 @@ export default function AdminOrders() {
   const [selectedOrder, setSelectedOrder] = useState(null)
   const [updatingOrderId, setUpdatingOrderId] = useState(null)
   const [downloadingInvoiceId, setDownloadingInvoiceId] = useState(null)
+  const [estimatedReadyInput, setEstimatedReadyInput] = useState('')
+
+  const toDatetimeLocalValue = (iso) => {
+    if (!iso) return ''
+    const d = new Date(iso)
+    if (Number.isNaN(d.getTime())) return ''
+    const pad = (n) => String(n).padStart(2, '0')
+    return `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}T${pad(
+      d.getHours()
+    )}:${pad(d.getMinutes())}`
+  }
+
+  const openOrderModal = (order) => {
+    setSelectedOrder(order)
+    setEstimatedReadyInput(toDatetimeLocalValue(order.estimatedReadyAt))
+  }
+
+  const handleNotifyWhatsApp = (order) => {
+    const res = buildAdminWhatsAppNotifyUrl(order)
+    if (!res.ok) {
+      showToast(res.error)
+      return
+    }
+    window.open(res.url, '_blank', 'noopener,noreferrer')
+  }
 
   const handleDownloadInvoice = async (orderId) => {
     setDownloadingInvoiceId(orderId)
@@ -87,13 +116,20 @@ export default function AdminOrders() {
     })
   }, [orders, search, statusFilter, paymentFilter])
 
-  const handleStatusChange = async (orderId, nextOrderStatus, nextPaymentStatus) => {
+  const handleStatusChange = async (
+    orderId,
+    nextOrderStatus,
+    nextPaymentStatus,
+    nextEstimatedReadyAt
+  ) => {
     setUpdatingOrderId(orderId)
     try {
-      const res = await api.patch(`/admin/orders/${encodeURIComponent(orderId)}/status`, {
-        orderStatus: nextOrderStatus,
-        paymentStatus: nextPaymentStatus,
-      })
+      const payload = {}
+      if (nextOrderStatus !== undefined) payload.orderStatus = nextOrderStatus
+      if (nextPaymentStatus !== undefined) payload.paymentStatus = nextPaymentStatus
+      if (nextEstimatedReadyAt !== undefined) payload.estimatedReadyAt = nextEstimatedReadyAt
+
+      const res = await api.patch(`/admin/orders/${encodeURIComponent(orderId)}/status`, payload)
       if (res.data?.order) {
         const updated = res.data.order
         setOrders((prev) =>
@@ -101,10 +137,13 @@ export default function AdminOrders() {
         )
         if (selectedOrder?.orderId === orderId) {
           setSelectedOrder(updated)
+          setEstimatedReadyInput(toDatetimeLocalValue(updated.estimatedReadyAt))
         }
-        // Sync updated status to localStorage order history so customer /track-order also reflects it immediately
-        saveOrderToHistory(updated)
-        showToast(`Order ${orderId} updated to "${updated.orderStatus}"`)
+        showToast(
+          nextEstimatedReadyAt !== undefined && !nextOrderStatus && !nextPaymentStatus
+            ? `Estimated ready time saved for ${orderId}`
+            : `Order ${orderId} updated to "${updated.orderStatus}"`
+        )
       }
     } catch (err) {
       showToast(err.response?.data?.message || 'Failed to update order status.')
@@ -302,6 +341,19 @@ export default function AdminOrders() {
                       <div className="inline-flex items-center justify-end gap-2">
                         <button
                           type="button"
+                          onClick={() => handleNotifyWhatsApp(order)}
+                          className="px-3 py-1.5 rounded-full text-xs font-bold border hover:bg-[#e1f5e7] cursor-pointer whitespace-nowrap min-h-[44px] sm:min-h-[34px]"
+                          style={{
+                            backgroundColor: '#eefaf1',
+                            borderColor: '#9dd6ae',
+                            color: '#1f5130',
+                          }}
+                          title="Notify customer on WhatsApp"
+                        >
+                          💬 WhatsApp
+                        </button>
+                        <button
+                          type="button"
                           onClick={() => handleDownloadInvoice(order.orderId)}
                           disabled={downloadingInvoiceId === order.orderId}
                           className="px-3 py-1.5 rounded-full text-xs font-bold border hover:bg-[#fceee6] cursor-pointer whitespace-nowrap min-h-[44px] sm:min-h-[34px] disabled:opacity-60"
@@ -315,7 +367,7 @@ export default function AdminOrders() {
                         </button>
                         <button
                           type="button"
-                          onClick={() => setSelectedOrder(order)}
+                          onClick={() => openOrderModal(order)}
                           className="px-3.5 py-1.5 rounded-full text-xs font-bold border hover:bg-[#fceee6] cursor-pointer whitespace-nowrap min-h-[44px] sm:min-h-[34px]"
                           style={{
                             backgroundColor: 'var(--bg-card)',
@@ -518,6 +570,93 @@ export default function AdminOrders() {
               </div>
             </div>
 
+            {/* Estimated Ready Time Editor + Status History */}
+            <div
+              className="p-3.5 rounded-2xl border text-xs space-y-3"
+              style={{
+                backgroundColor: 'var(--bg-subtle)',
+                borderColor: 'var(--border-light)',
+              }}
+            >
+              <div className="flex flex-col sm:flex-row sm:items-end justify-between gap-2">
+                <div className="flex-1">
+                  <label htmlFor="modal-est-ready" className="block font-bold mb-1">
+                    Estimated Ready Time (shown to customer)
+                  </label>
+                  <input
+                    id="modal-est-ready"
+                    type="datetime-local"
+                    value={estimatedReadyInput}
+                    onChange={(e) => setEstimatedReadyInput(e.target.value)}
+                    className="w-full min-h-[44px] sm:min-h-[36px] px-3 py-1.5 rounded-xl border bg-white text-xs"
+                    style={{ borderColor: 'var(--border-input)' }}
+                  />
+                </div>
+                <div className="flex items-center gap-2">
+                  <button
+                    type="button"
+                    disabled={updatingOrderId === selectedOrder.orderId}
+                    onClick={() =>
+                      handleStatusChange(
+                        selectedOrder.orderId,
+                        undefined,
+                        undefined,
+                        estimatedReadyInput ? new Date(estimatedReadyInput).toISOString() : null
+                      )
+                    }
+                    className="btn-primary-atelier min-h-[44px] sm:min-h-[36px] px-4 py-1.5 text-xs cursor-pointer disabled:opacity-60"
+                  >
+                    Save Estimate
+                  </button>
+                  {selectedOrder.estimatedReadyAt && (
+                    <button
+                      type="button"
+                      disabled={updatingOrderId === selectedOrder.orderId}
+                      onClick={() =>
+                        handleStatusChange(selectedOrder.orderId, undefined, undefined, null)
+                      }
+                      className="btn-pill-toggle min-h-[44px] sm:min-h-[36px] px-3 py-1.5 text-xs border cursor-pointer"
+                      style={{ borderColor: 'var(--border-card)', backgroundColor: '#fff' }}
+                    >
+                      Clear
+                    </button>
+                  )}
+                </div>
+              </div>
+              {selectedOrder.estimatedReadyAt && (
+                <p className="text-[11px] font-semibold" style={{ color: 'var(--accent-brown)' }}>
+                  Customer view: Estimated ready: {formatEstimatedReadyNpt(selectedOrder.estimatedReadyAt)}
+                </p>
+              )}
+
+              {Array.isArray(selectedOrder.statusHistory) && selectedOrder.statusHistory.length > 0 && (
+                <div className="pt-2 border-t" style={{ borderColor: 'var(--border-light)' }}>
+                  <p className="font-bold uppercase text-[10px] mb-1.5" style={{ color: 'var(--text-muted)' }}>
+                    Audit &amp; Status History
+                  </p>
+                  <ul className="space-y-1 text-[11px]">
+                    {selectedOrder.statusHistory.map((h, i) => (
+                      <li key={i} className="flex flex-wrap justify-between gap-2">
+                        <span>
+                          <strong>{h.field === 'paymentStatus' ? `Payment → ${h.status}` : h.status}</strong>{' '}
+                          <span style={{ color: 'var(--text-muted)' }}>
+                            ({h.changedBy || 'staff'})
+                          </span>
+                        </span>
+                        <span style={{ color: 'var(--text-muted)' }}>
+                          {new Date(h.changedAt || h.timestamp).toLocaleString('en-IN', {
+                            timeZone: 'Asia/Kathmandu',
+                            dateStyle: 'short',
+                            timeStyle: 'short',
+                          })}
+                        </span>
+                      </li>
+                    ))}
+                  </ul>
+                </div>
+              )}
+            </div>
+
             {/* Status Update inside Modal */}
             <div
               className="pt-4 border-t flex flex-wrap items-center justify-between gap-3 text-xs"
@@ -529,11 +668,12 @@ export default function AdminOrders() {
                 </label>
                 <select
                   id="modal-order-status"
+                  disabled={updatingOrderId === selectedOrder.orderId}
                   value={selectedOrder.orderStatus}
                   onChange={(e) =>
                     handleStatusChange(selectedOrder.orderId, e.target.value, undefined)
                   }
-                  className="px-3 pr-8 py-1.5 rounded-full border font-bold cursor-pointer bg-white min-h-[44px] sm:min-h-[36px]"
+                  className="px-3 pr-8 py-1.5 rounded-full border font-bold cursor-pointer bg-white min-h-[44px] sm:min-h-[36px] disabled:opacity-60"
                   style={{ borderColor: 'var(--border-selected)' }}
                 >
                   {ORDER_STATUSES.map((st) => (
@@ -543,7 +683,19 @@ export default function AdminOrders() {
                   ))}
                 </select>
               </div>
-              <div className="flex flex-wrap items-center gap-3">
+              <div className="flex flex-wrap items-center gap-2.5">
+                <button
+                  type="button"
+                  onClick={() => handleNotifyWhatsApp(selectedOrder)}
+                  className="btn-pill-toggle px-4 py-2 rounded-full text-xs font-bold border cursor-pointer min-h-[44px] sm:min-h-[36px]"
+                  style={{
+                    backgroundColor: '#eefaf1',
+                    borderColor: '#9dd6ae',
+                    color: '#1f5130',
+                  }}
+                >
+                  💬 Notify customer on WhatsApp
+                </button>
                 <button
                   type="button"
                   onClick={() => handleDownloadInvoice(selectedOrder.orderId)}
