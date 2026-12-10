@@ -241,7 +241,19 @@ export function calculateShopOrderPricing(
       continue;
     }
     if (!product.inStock) {
-      outOfStockItems.push({ id: product.id, name: product.name, reason: 'Sold Out' });
+      outOfStockItems.push({ id: product.id, name: product.name, reason: 'Sold Out', available: 0 });
+      continue;
+    }
+    if (typeof product.stockCount === 'number' && product.stockCount < quantity) {
+      outOfStockItems.push({
+        id: product.id,
+        name: product.name,
+        reason:
+          product.stockCount <= 0
+            ? 'Sold Out'
+            : `Only ${product.stockCount} left in stock`,
+        available: Math.max(0, product.stockCount),
+      });
       continue;
     }
     verifiedItems.push({

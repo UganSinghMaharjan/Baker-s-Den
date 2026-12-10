@@ -72,6 +72,11 @@ export function getClientIp(req) {
 export function loginRateLimiter(req, res, next) {
   const ip = getClientIp(req);
   const now = Date.now();
+  if (loginAttemptsByIp.size > 500) {
+    for (const [k, v] of loginAttemptsByIp.entries()) {
+      if (now - v.firstAttemptAt > WINDOW_MS) loginAttemptsByIp.delete(k);
+    }
+  }
   const entry = loginAttemptsByIp.get(ip);
 
   if (entry) {
@@ -129,6 +134,11 @@ const COUPON_WINDOW_MS = 60 * 1000;
 export function couponRateLimiter(req, res, next) {
   const ip = getClientIp(req);
   const now = Date.now();
+  if (couponAttemptsByIp.size > 500) {
+    for (const [k, v] of couponAttemptsByIp.entries()) {
+      if (now - v.windowStart > COUPON_WINDOW_MS) couponAttemptsByIp.delete(k);
+    }
+  }
   const entry = couponAttemptsByIp.get(ip);
 
   if (entry && now - entry.windowStart <= COUPON_WINDOW_MS) {

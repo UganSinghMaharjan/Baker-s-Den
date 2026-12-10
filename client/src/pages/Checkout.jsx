@@ -42,19 +42,38 @@ const DELIVERY_SLOTS = [
   },
 ]
 
+function formatNptDate(dateObj = new Date()) {
+  try {
+    return new Intl.DateTimeFormat('en-CA', {
+      timeZone: 'Asia/Kathmandu',
+      year: 'numeric',
+      month: '2-digit',
+      day: '2-digit',
+    }).format(dateObj)
+  } catch {
+    return dateObj.toISOString().split('T')[0]
+  }
+}
+
 function getDefaultDateString() {
-  const d = new Date()
-  d.setDate(d.getDate() + 1)
-  return d.toISOString().split('T')[0]
+  return formatNptDate(new Date(Date.now() + 86400000))
 }
 
 function getTodayDateString() {
-  return new Date().toISOString().split('T')[0]
+  return formatNptDate(new Date())
+}
+
+function generateCryptoIdempotencyKey() {
+  const bytes = new Uint8Array(8)
+  window.crypto.getRandomValues(bytes)
+  const hex = Array.from(bytes, (b) => b.toString(16).padStart(2, '0')).join('')
+  return `idem-${Date.now()}-${hex}`
 }
 
 export default function Checkout() {
   const {
     products,
+    refreshProducts,
     cartItems,
     removeFromCart,
     clearCart,
@@ -141,7 +160,7 @@ export default function Checkout() {
   const [orderCompletedRedirecting, setOrderCompletedRedirecting] = useState(false)
 
   const [idempotencyKey] = useState(
-    () => `idem-${Date.now()}-${Math.random().toString(36).slice(2, 8)}`
+    () => initialDraft?.idempotencyKey || generateCryptoIdempotencyKey()
   )
   const formContainerRef = useRef(null)
 
@@ -223,6 +242,7 @@ export default function Checkout() {
           hidePrices,
           paymentMethod,
           couponCode,
+          idempotencyKey,
         })
       )
     } catch {
@@ -249,6 +269,7 @@ export default function Checkout() {
     hidePrices,
     paymentMethod,
     couponCode,
+    idempotencyKey,
   ])
 
   const isSlotBlockedByLeadTime = (slot) => {
@@ -447,6 +468,9 @@ export default function Checkout() {
           setPendingOrder(activeOrder)
         } catch (serverErr) {
           if (serverErr.response) {
+            if (serverErr.response.status === 409) {
+              refreshProducts?.()
+            }
             setPaymentError(
               serverErr.response.data?.message ||
                 'Unable to place your order on the server. Please try again.'
@@ -454,63 +478,92 @@ export default function Checkout() {
             setIsSubmitting(false)
             return
           }
-          // Graceful offline fallback ONLY when the backend server is truly unreachable
-          if (paymentMethod === 'cod') {
-            const alphabet = 'ABCDEFGHJKMNPQRSTUVWXYZ23456789'
-            const bytes = new Uint8Array(6)
-            const orderDigits = new Uint8Array(2)
-            window.crypto.getRandomValues(bytes)
-            window.crypto.getRandomValues(orderDigits)
-            let suffix = ''
-            for (let i = 0; i < bytes.length; i += 1) {
-              suffix += alphabet[bytes[i] % alphabet.length]
+
+          // Slow network / timeout safety: retry once with identical idempotencyKey before falling back
+          try {
+            const retried = await paymentService.createOrderOnServer(checkoutPayload)
+            activeOrder = retried.order
+            setPendingOrder(activeOrder)
+          } catch (retryErr) {
+            if (retryErr.response) {
+              if (retryErr.response.status === 409) {
+                refreshProducts?.()
+              }
+              setPaymentError(
+                retryErr.response.data?.message ||
+                  'Unable to place your order on the server. Please try again.'
+              )
+              setIsSubmitting(false)
+              return
             }
-            const seqDigits = String(1000 + ((orderDigits[0] * 256 + orderDigits[1]) % 8999))
-            const fallbackId = `BD-2026${seqDigits}`
-            const fallbackTrackingId = `TRK-${suffix}`
-            const offlineOrder = {
-              orderId: fallbackId,
-              trackingId: fallbackTrackingId,
-              isOfflineFallback: true,
-              createdAt: new Date().toISOString(),
-              items: pricing.lineItems,
-              customer: checkoutPayload.customer,
-              delivery: checkoutPayload.delivery,
-              gift: checkoutPayload.gift,
-              payment: {
-                method: 'cod',
-                provider: 'cod',
-                status: 'Pay at Handover',
-                transactionId: `COD-${fallbackId}`,
-              },
-              couponCode: pricing.appliedCoupon?.code || '',
-              discountAmount: pricing.totals.discount,
-              coupon: {
-                code: pricing.appliedCoupon?.code || '',
+
+            const serverReachable = await checkBackendHealth()
+            if (serverReachable) {
+              setPaymentError(
+                'Your request took too long, but the server is online. Click Place Order again to check status without duplicating your order.'
+              )
+              setIsSubmitting(false)
+              return
+            }
+
+            // Graceful offline fallback ONLY when the backend server is confirmed unreachable
+            if (paymentMethod === 'cod') {
+              const alphabet = 'ABCDEFGHJKMNPQRSTUVWXYZ23456789'
+              const bytes = new Uint8Array(6)
+              const orderDigits = new Uint8Array(2)
+              window.crypto.getRandomValues(bytes)
+              window.crypto.getRandomValues(orderDigits)
+              let suffix = ''
+              for (let i = 0; i < bytes.length; i += 1) {
+                suffix += alphabet[bytes[i] % alphabet.length]
+              }
+              const seqDigits = String(1000 + ((orderDigits[0] * 256 + orderDigits[1]) % 8999))
+              const fallbackId = `BD-2026${seqDigits}`
+              const fallbackTrackingId = `TRK-${suffix}`
+              const offlineOrder = {
+                orderId: fallbackId,
+                trackingId: fallbackTrackingId,
+                isOfflineFallback: true,
+                createdAt: new Date().toISOString(),
+                items: pricing.lineItems,
+                customer: checkoutPayload.customer,
+                delivery: checkoutPayload.delivery,
+                gift: checkoutPayload.gift,
+                payment: {
+                  method: 'cod',
+                  provider: 'cod',
+                  status: 'Pay at Handover',
+                  transactionId: `COD-${fallbackId}`,
+                },
+                couponCode: pricing.appliedCoupon?.code || '',
                 discountAmount: pricing.totals.discount,
-              },
-              totals: pricing.totals,
-              orderStatus: 'Confirmed',
-              statusHistory: [
-                {
-                  status: 'Placed',
-                  timestamp: new Date().toISOString(),
-                  note: 'Order saved locally (Offline COD Fallback).',
+                coupon: {
+                  code: pricing.appliedCoupon?.code || '',
+                  discountAmount: pricing.totals.discount,
                 },
-                {
-                  status: 'Confirmed',
-                  timestamp: new Date().toISOString(),
-                  note: 'Confirmed for Cash on Delivery / Pay at Pickup.',
-                },
-              ],
+                totals: pricing.totals,
+                orderStatus: 'Confirmed',
+                statusHistory: [
+                  {
+                    status: 'Placed',
+                    timestamp: new Date().toISOString(),
+                    note: 'Order saved locally (Offline COD Fallback).',
+                  },
+                  {
+                    status: 'Confirmed',
+                    timestamp: new Date().toISOString(),
+                    note: 'Confirmed for Cash on Delivery / Pay at Pickup.',
+                  },
+                ],
+              }
+              setIsSubmitting(false)
+              finalizeSuccessfulOrder(offlineOrder)
+              return
             }
-            setIsSubmitting(false)
-            finalizeSuccessfulOrder(offlineOrder)
-            return
+            throw new Error(
+              'Backend server is unreachable for online gateway payment. Please switch to Cash on Delivery / Pay at Pickup.'
+            )
           }
-          throw new Error(
-            'Backend server is unreachable for online gateway payment. Please switch to Cash on Delivery / Pay at Pickup.'
-          )
         }
       }
 

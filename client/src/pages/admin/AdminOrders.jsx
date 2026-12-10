@@ -89,10 +89,16 @@ export default function AdminOrders() {
 
   const handleStatusChange = async (orderId, nextOrderStatus, nextPaymentStatus) => {
     setUpdatingOrderId(orderId)
+    const targetOrder =
+      orders.find((o) => o.orderId === orderId) ||
+      (selectedOrder?.orderId === orderId ? selectedOrder : null)
+
     try {
       const res = await api.patch(`/admin/orders/${encodeURIComponent(orderId)}/status`, {
         orderStatus: nextOrderStatus,
         paymentStatus: nextPaymentStatus,
+        expectedVersion: targetOrder?.version,
+        expectedUpdatedAt: targetOrder?.updatedAt,
       })
       if (res.data?.order) {
         const updated = res.data.order
@@ -102,11 +108,17 @@ export default function AdminOrders() {
         if (selectedOrder?.orderId === orderId) {
           setSelectedOrder(updated)
         }
-        // Sync updated status to localStorage order history so customer /track-order also reflects it immediately
         saveOrderToHistory(updated)
         showToast(`Order ${orderId} updated to "${updated.orderStatus}"`)
       }
     } catch (err) {
+      if (err.response?.status === 409 && err.response?.data?.order) {
+        const latest = err.response.data.order
+        setOrders((prev) => prev.map((o) => (o.orderId === orderId ? latest : o)))
+        if (selectedOrder?.orderId === orderId) {
+          setSelectedOrder(latest)
+        }
+      }
       showToast(err.response?.data?.message || 'Failed to update order status.')
     } finally {
       setUpdatingOrderId(null)

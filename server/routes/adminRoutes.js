@@ -4,6 +4,7 @@ import jwt from 'jsonwebtoken';
 import multer from 'multer';
 import path from 'path';
 import fs from 'fs';
+import crypto from 'crypto';
 import { fileURLToPath } from 'url';
 import {
   ADMIN_COOKIE_NAME,
@@ -14,7 +15,8 @@ import {
   clearFailedLoginAttempts,
   requireAdmin,
 } from '../middleware/auth.js';
-import { store, withStoreLock } from '../data/store.js';
+import { store, withStoreLock, getNptDateString } from '../data/store.js';
+import { TRACKING_CONFIG } from '../config/trackingConfig.js';
 import { generateOrderInvoicePdf } from '../services/invoiceService.js';
 
 const router = express.Router();
@@ -22,13 +24,71 @@ const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const uploadsDir = path.resolve(__dirname, '../uploads');
 fs.mkdirSync(uploadsDir, { recursive: true });
 
-// Multer setup restricted to images only (max 5MB)
+// Validate image magic bytes (JPEG, PNG, WEBP) so spoofed MIME headers cannot pass
+function hasValidImageMagicBytes(filePath) {
+  try {
+    const fd = fs.openSync(filePath, 'r');
+    const buf = Buffer.alloc(12);
+    const bytesRead = fs.readSync(fd, buf, 0, 12, 0);
+    fs.closeSync(fd);
+    if (bytesRead < 4) return false;
+    // JPEG: FF D8 FF
+    if (buf[0] === 0xff && buf[1] === 0xd8 && buf[2] === 0xff) return true;
+    // PNG: 89 50 4E 47 0D 0A 1A 0A
+    if (
+      bytesRead >= 8 &&
+      buf[0] === 0x89 &&
+      buf[1] === 0x50 &&
+      buf[2] === 0x4e &&
+      buf[3] === 0x47 &&
+      buf[4] === 0x0d &&
+      buf[5] === 0x0a &&
+      buf[6] === 0x1a &&
+      buf[7] === 0x0a
+    ) {
+      return true;
+    }
+    // WEBP: RIFF....WEBP
+    if (
+      bytesRead >= 12 &&
+      buf.subarray(0, 4).toString('ascii') === 'RIFF' &&
+      buf.subarray(8, 12).toString('ascii') === 'WEBP'
+    ) {
+      return true;
+    }
+    return false;
+  } catch {
+    return false;
+  }
+}
+
+function cleanupLocalUploadIfUnused(imageUrl) {
+  if (!imageUrl || typeof imageUrl !== 'string') return;
+  const idx = imageUrl.indexOf('/uploads/');
+  if (idx === -1) return;
+  const filename = path.basename(imageUrl.slice(idx + '/uploads/'.length));
+  if (!filename || filename === '.gitkeep') return;
+  const stillReferenced = store
+    .getProducts()
+    .some((p) => String(p.image || '').includes(`/uploads/${filename}`));
+  if (stillReferenced) return;
+  const target = path.join(uploadsDir, filename);
+  if (target.startsWith(uploadsDir) && fs.existsSync(target)) {
+    try {
+      fs.unlinkSync(target);
+    } catch {
+      // ignore cleanup error
+    }
+  }
+}
+
+// Multer setup restricted to images only (max 5MB) with crypto filename
 const storage = multer.diskStorage({
   destination: (_req, _file, cb) => cb(null, uploadsDir),
   filename: (_req, file, cb) => {
     const ext = path.extname(file.originalname).toLowerCase() || '.jpg';
     const safeExt = ['.jpg', '.jpeg', '.png', '.webp'].includes(ext) ? ext : '.jpg';
-    cb(null, `product-${Date.now()}-${Math.random().toString(36).slice(2, 7)}${safeExt}`);
+    cb(null, `product-${Date.now()}-${crypto.randomBytes(8).toString('hex')}${safeExt}`);
   },
 });
 
@@ -126,22 +186,27 @@ router.get('/me', requireAdmin, (req, res) => {
 // All routes below require valid admin cookie session
 router.use(requireAdmin);
 
-// GET /api/admin/dashboard
+// GET /api/admin/dashboard (Revenue counts strictly Paid & non-Cancelled orders; Today uses Asia/Kathmandu NPT)
 router.get('/dashboard', (_req, res) => {
   const orders = store.getOrders();
   const customOrders = store.getCustomOrders();
   const products = store.getProducts();
   const messages = store.getMessages();
 
-  const todayPrefix = new Date().toISOString().slice(0, 10);
-  const todaysOrders = orders.filter((o) =>
-    String(o.createdAt || '').startsWith(todayPrefix)
-  );
+  const todayNpt = getNptDateString();
+  const todaysOrders = orders.filter((o) => {
+    if (!o.createdAt) return false;
+    try {
+      return getNptDateString(new Date(o.createdAt)) === todayNpt;
+    } catch {
+      return false;
+    }
+  });
   const pendingOrders = orders.filter((o) =>
     ['Placed', 'Confirmed', 'Baking', 'Out for Delivery'].includes(o.orderStatus)
   );
   const totalRevenue = orders
-    .filter((o) => o.orderStatus !== 'Cancelled')
+    .filter((o) => o.orderStatus !== 'Cancelled' && o.payment?.status === 'Paid')
     .reduce((sum, o) => sum + (Number(o.totals?.grandTotal) || 0), 0);
 
   const lowStockProducts = products.filter(
@@ -202,27 +267,52 @@ router.get('/orders/:orderId/invoice', async (req, res) => {
   }
 });
 
-// PATCH /api/admin/orders/:orderId/status
+// PATCH /api/admin/orders/:orderId/status (Serialized lock + optimistic version concurrency guard + transition rules)
 router.patch('/orders/:orderId/status', async (req, res) => {
-  const allowedStatuses = [
-    'Placed',
-    'Confirmed',
-    'Baking',
-    'Out for Delivery',
-    'Delivered',
-    'Cancelled',
-  ];
-  const { orderStatus, paymentStatus } = req.body || {};
-  if (orderStatus && !allowedStatuses.includes(orderStatus)) {
+  const { orderStatus, paymentStatus, expectedVersion, expectedUpdatedAt, forceTransition } =
+    req.body || {};
+  if (orderStatus && !TRACKING_CONFIG.orderStatuses.includes(orderStatus)) {
     return res.status(400).json({ message: 'Invalid order status value.' });
   }
-  const updated = await withStoreLock(() =>
-    store.updateOrderStatus(req.params.orderId, orderStatus, paymentStatus)
-  );
-  if (!updated) {
-    return res.status(404).json({ message: 'Order not found.' });
+  if (paymentStatus && !TRACKING_CONFIG.paymentStatuses.includes(paymentStatus)) {
+    return res.status(400).json({ message: 'Invalid payment status value.' });
   }
-  return res.json({ order: updated });
+
+  try {
+    const result = await withStoreLock(() =>
+      store.changeOrderStatus(req.params.orderId, {
+        orderStatus,
+        paymentStatus,
+        expectedVersion,
+        expectedUpdatedAt,
+        forceTransition: Boolean(forceTransition),
+        changedBy: req.admin?.email || 'staff',
+      })
+    );
+    if (result.notFound) {
+      return res.status(404).json({ message: 'Order not found.' });
+    }
+    if (result.conflict) {
+      return res.status(409).json({
+        code: 'CONCURRENT_MODIFICATION',
+        message: result.message,
+        order: result.order,
+      });
+    }
+    if (result.invalidTransition) {
+      return res.status(400).json({ code: 'INVALID_TRANSITION', message: result.message });
+    }
+    if (result.outOfStock) {
+      return res.status(409).json({
+        code: 'OUT_OF_STOCK',
+        message: result.message,
+        outOfStockItems: result.outOfStockItems,
+      });
+    }
+    return res.json({ order: result.order });
+  } catch (err) {
+    return res.status(500).json({ message: err.message || 'Could not update order.' });
+  }
 });
 
 // GET /api/admin/custom-orders
@@ -231,14 +321,16 @@ router.get('/custom-orders', (_req, res) => {
 });
 
 // PATCH /api/admin/custom-orders/:orderId
-router.patch('/custom-orders/:orderId', (req, res) => {
+router.patch('/custom-orders/:orderId', async (req, res) => {
   const { status, quotedPrice, adminNote } = req.body || {};
   const updates = {};
   if (status) updates.status = sanitizeText(status, 40);
   if (quotedPrice !== undefined) updates.totalPrice = Math.max(0, Number(quotedPrice));
   if (adminNote !== undefined) updates.adminNote = sanitizeText(adminNote, 300);
 
-  const updated = store.updateCustomOrder(req.params.orderId, updates);
+  const updated = await withStoreLock(() =>
+    store.updateCustomOrder(req.params.orderId, updates, req.admin?.email || 'staff')
+  );
   if (!updated) {
     return res.status(404).json({ message: 'Custom cake order not found.' });
   }
@@ -246,13 +338,13 @@ router.patch('/custom-orders/:orderId', (req, res) => {
 });
 
 // DELETE /api/admin/custom-orders/:orderId
-router.delete('/custom-orders/:orderId', (req, res) => {
-  const ok = store.deleteCustomOrder(req.params.orderId);
+router.delete('/custom-orders/:orderId', async (req, res) => {
+  const ok = await withStoreLock(() => store.deleteCustomOrder(req.params.orderId));
   if (!ok) return res.status(404).json({ message: 'Custom cake order not found.' });
   return res.json({ deleted: true });
 });
 
-// POST /api/admin/upload (Image upload)
+// POST /api/admin/upload (Image upload with magic-byte validation)
 router.post('/upload', (req, res) => {
   upload.single('image')(req, res, (err) => {
     if (err) {
@@ -260,6 +352,16 @@ router.post('/upload', (req, res) => {
     }
     if (!req.file) {
       return res.status(400).json({ message: 'No image file provided.' });
+    }
+    if (!hasValidImageMagicBytes(req.file.path)) {
+      try {
+        fs.unlinkSync(req.file.path);
+      } catch {
+        // ignore
+      }
+      return res.status(400).json({
+        message: 'Uploaded file does not match a valid JPG, PNG, or WEBP image signature.',
+      });
     }
     const hostUrl = `${req.protocol}://${req.get('host')}`;
     return res.json({
@@ -269,7 +371,7 @@ router.post('/upload', (req, res) => {
 });
 
 // POST /api/admin/products
-router.post('/products', (req, res) => {
+router.post('/products', async (req, res) => {
   const { name, category, occasion, price, description, weight, image, tags, badge, inStock } =
     req.body || {};
   const cleanName = sanitizeText(name, 120);
@@ -282,24 +384,26 @@ router.post('/products', (req, res) => {
     return res.status(400).json({ message: 'Valid product price greater than 0 is required.' });
   }
 
-  const created = store.addProduct({
-    name: cleanName,
-    category: sanitizeText(category || 'Cakes', 40),
-    occasion: sanitizeText(occasion || 'Birthday', 40),
-    price: numPrice,
-    description: sanitizeText(description, 400),
-    weight: sanitizeText(weight || '500g', 60),
-    image: sanitizeText(image || '/products/belgian-truffle-cake.jpg', 300),
-    tags: Array.isArray(tags) ? tags.map((t) => sanitizeText(t, 30)) : ['Eggless'],
-    badge: badge ? sanitizeText(badge, 30) : null,
-    inStock: inStock !== false,
-  });
+  const created = await withStoreLock(() =>
+    store.addProduct({
+      name: cleanName,
+      category: sanitizeText(category || 'Cakes', 40),
+      occasion: sanitizeText(occasion || 'Birthday', 40),
+      price: numPrice,
+      description: sanitizeText(description, 400),
+      weight: sanitizeText(weight || '500g', 60),
+      image: sanitizeText(image || '/products/belgian-truffle-cake.jpg', 300),
+      tags: Array.isArray(tags) ? tags.map((t) => sanitizeText(t, 30)) : ['Eggless'],
+      badge: badge ? sanitizeText(badge, 30) : null,
+      inStock: inStock !== false,
+    })
+  );
 
   return res.status(201).json({ product: created });
 });
 
 // PUT /api/admin/products/:id
-router.put('/products/:id', (req, res) => {
+router.put('/products/:id', async (req, res) => {
   const { name, category, occasion, price, description, weight, image, tags, badge, inStock } =
     req.body || {};
   const updates = {};
@@ -323,39 +427,56 @@ router.put('/products/:id', (req, res) => {
   if (badge !== undefined) updates.badge = badge ? sanitizeText(badge, 30) : null;
   if (typeof inStock === 'boolean') updates.inStock = inStock;
 
-  const updated = store.updateProduct(req.params.id, updates);
+  const { updated, oldImage } = await withStoreLock(() => {
+    const prev = store.getProductById(req.params.id);
+    const prevImg = prev?.image;
+    const upd = store.updateProduct(req.params.id, updates);
+    return { updated: upd, oldImage: prevImg };
+  });
   if (!updated) {
     return res.status(404).json({ message: 'Product not found.' });
+  }
+  if (oldImage && oldImage !== updated.image) {
+    cleanupLocalUploadIfUnused(oldImage);
   }
   return res.json({ product: updated });
 });
 
 // PATCH /api/admin/products/:id/stock
-router.patch('/products/:id/stock', (req, res) => {
+router.patch('/products/:id/stock', async (req, res) => {
   const { inStock } = req.body || {};
-  const updated = store.updateProduct(req.params.id, {
-    inStock: Boolean(inStock),
-    stockCount: inStock ? 10 : 0,
-  });
+  const updated = await withStoreLock(() =>
+    store.updateProduct(req.params.id, {
+      inStock: Boolean(inStock),
+      stockCount: inStock ? 10 : 0,
+    })
+  );
   if (!updated) return res.status(404).json({ message: 'Product not found.' });
   return res.json({ product: updated });
 });
 
 // PATCH /api/admin/products/:id/price
-router.patch('/products/:id/price', (req, res) => {
+router.patch('/products/:id/price', async (req, res) => {
   const numPrice = Number(req.body?.price);
   if (Number.isNaN(numPrice) || numPrice <= 0) {
     return res.status(400).json({ message: 'Please provide a valid positive price.' });
   }
-  const updated = store.updateProduct(req.params.id, { price: numPrice });
+  const updated = await withStoreLock(() =>
+    store.updateProduct(req.params.id, { price: numPrice })
+  );
   if (!updated) return res.status(404).json({ message: 'Product not found.' });
   return res.json({ product: updated });
 });
 
 // DELETE /api/admin/products/:id
-router.delete('/products/:id', (req, res) => {
-  const ok = store.deleteProduct(req.params.id);
+router.delete('/products/:id', async (req, res) => {
+  const { ok, oldImage } = await withStoreLock(() => {
+    const prev = store.getProductById(req.params.id);
+    const deleted = store.deleteProduct(req.params.id);
+    return { ok: deleted, oldImage: prev?.image };
+  });
   if (!ok) return res.status(404).json({ message: 'Product not found.' });
+  cleanupLocalUploadIfUnused(oldImage);
   return res.json({ deleted: true });
 });
 
@@ -365,15 +486,17 @@ router.get('/messages', (_req, res) => {
 });
 
 // PATCH /api/admin/messages/:id/read
-router.patch('/messages/:id/read', (req, res) => {
-  const updated = store.updateMessageRead(req.params.id, req.body?.isRead);
+router.patch('/messages/:id/read', async (req, res) => {
+  const updated = await withStoreLock(() =>
+    store.updateMessageRead(req.params.id, req.body?.isRead)
+  );
   if (!updated) return res.status(404).json({ message: 'Message not found.' });
   return res.json({ message: updated });
 });
 
 // DELETE /api/admin/messages/:id
-router.delete('/messages/:id', (req, res) => {
-  const ok = store.deleteMessage(req.params.id);
+router.delete('/messages/:id', async (req, res) => {
+  const ok = await withStoreLock(() => store.deleteMessage(req.params.id));
   if (!ok) return res.status(404).json({ message: 'Message not found.' });
   return res.json({ deleted: true });
 });
@@ -384,7 +507,7 @@ router.get('/shop-fresh', (_req, res) => {
 });
 
 // PUT /api/admin/shop-fresh
-router.put('/shop-fresh', (req, res) => {
+router.put('/shop-fresh', async (req, res) => {
   const body = req.body || {};
   const allowedSorts = ['popular', 'newest', 'price-asc', 'price-desc'];
   const updates = {
@@ -412,13 +535,13 @@ router.put('/shop-fresh', (req, res) => {
       .json({ message: 'Hero title cannot be completely empty.' });
   }
 
-  const config = store.updateShopFreshConfig(updates);
+  const config = await withStoreLock(() => store.updateShopFreshConfig(updates));
   return res.json({ config });
 });
 
 // POST /api/admin/shop-fresh/reset
-router.post('/shop-fresh/reset', (_req, res) => {
-  const config = store.resetShopFreshConfig();
+router.post('/shop-fresh/reset', async (_req, res) => {
+  const config = await withStoreLock(() => store.resetShopFreshConfig());
   return res.json({ config });
 });
 

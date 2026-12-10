@@ -255,6 +255,29 @@ export function ShopProvider({ children }) {
     }
   }, [ordersHistory])
 
+  // Synchronize cart, wishlist, and order history across multiple open browser tabs
+  useEffect(() => {
+    const handleStorageSync = (e) => {
+      if (!e.key || e.newValue === null) return
+      try {
+        if (e.key === 'bakersden_cart') {
+          const parsed = JSON.parse(e.newValue)
+          if (Array.isArray(parsed)) setCartItems(parsed)
+        } else if (e.key === 'bakersden_wishlist') {
+          const parsed = JSON.parse(e.newValue)
+          if (Array.isArray(parsed)) setWishlistIds(parsed)
+        } else if (e.key === 'bakersden_orders') {
+          const parsed = JSON.parse(e.newValue)
+          if (Array.isArray(parsed)) setOrdersHistory(parsed)
+        }
+      } catch {
+        // ignore malformed cross-tab payload
+      }
+    }
+    window.addEventListener('storage', handleStorageSync)
+    return () => window.removeEventListener('storage', handleStorageSync)
+  }, [])
+
   const showToast = (message) => {
     setToast(message)
     setTimeout(() => {

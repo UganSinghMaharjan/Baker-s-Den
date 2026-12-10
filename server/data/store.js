@@ -3,9 +3,13 @@ import path from 'path';
 import crypto from 'crypto';
 import { fileURLToPath } from 'url';
 import { DAILY_COUPON_CONFIG } from '../config/dailyCouponConfig.js';
+import { TRACKING_CONFIG } from '../config/trackingConfig.js';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const dbFilePath = path.join(__dirname, 'db.json');
+const lockoutsFilePath = path.join(__dirname, 'tracking-lockouts.json');
+const backupsDirPath = path.join(__dirname, 'backups');
+const MAX_STARTUP_BACKUPS = 5;
 
 // Safe uppercase alphabet excluding look-alike chars (0/O, 1/I/L)
 const SAFE_ALPHABET = 'ABCDEFGHJKMNPQRSTUVWXYZ23456789';
@@ -670,10 +674,80 @@ function sanitizeRedemptions(list) {
   );
 }
 
+function createStartupBackupIfNeeded(rawJson) {
+  try {
+    fs.mkdirSync(backupsDirPath, { recursive: true });
+    const existingFiles = fs
+      .readdirSync(backupsDirPath)
+      .filter((f) => f.startsWith('db.backup-') && f.endsWith('.json'))
+      .sort();
+    // Skip writing a new startup backup if the latest backup already matches rawJson byte-for-byte
+    if (existingFiles.length > 0) {
+      const latestPath = path.join(backupsDirPath, existingFiles[existingFiles.length - 1]);
+      try {
+        const latestRaw = fs.readFileSync(latestPath, 'utf8');
+        if (latestRaw === rawJson) {
+          return;
+        }
+      } catch {
+        // continue and create a fresh backup
+      }
+    }
+
+    const stamp = new Date().toISOString().replace(/[:.]/g, '-');
+    const backupFile = path.join(backupsDirPath, `db.backup-${stamp}.json`);
+    fs.writeFileSync(backupFile, rawJson, 'utf8');
+    const files = fs
+      .readdirSync(backupsDirPath)
+      .filter((f) => f.startsWith('db.backup-') && f.endsWith('.json'))
+      .sort();
+    while (files.length > MAX_STARTUP_BACKUPS) {
+      const oldest = files.shift();
+      try {
+        fs.unlinkSync(path.join(backupsDirPath, oldest));
+      } catch {
+        // ignore
+      }
+    }
+  } catch (err) {
+    console.warn('Could not create startup db backup:', err.message);
+  }
+}
+
+function loadLockoutsFile() {
+  try {
+    if (fs.existsSync(lockoutsFilePath)) {
+      const parsed = JSON.parse(fs.readFileSync(lockoutsFilePath, 'utf8'));
+      if (parsed && typeof parsed === 'object') return parsed;
+    }
+  } catch {
+    // ignore corrupted lockout file
+  }
+  return {};
+}
+
+function saveLockoutsFile(lockouts) {
+  fs.mkdirSync(__dirname, { recursive: true });
+  const tmpPath = `${lockoutsFilePath}.tmp-${process.pid}-${crypto.randomBytes(4).toString('hex')}`;
+  try {
+    fs.writeFileSync(tmpPath, JSON.stringify(lockouts, null, 2), 'utf8');
+    fs.renameSync(tmpPath, lockoutsFilePath);
+  } catch (err) {
+    try {
+      if (fs.existsSync(tmpPath)) fs.unlinkSync(tmpPath);
+    } catch {
+      // ignore
+    }
+    throw new Error(`Could not persist tracking lockouts: ${err.message}`);
+  }
+}
+
 function loadStore() {
   if (fs.existsSync(dbFilePath)) {
     try {
-      const parsed = JSON.parse(fs.readFileSync(dbFilePath, 'utf8'));
+      const raw = fs.readFileSync(dbFilePath, 'utf8');
+      createStartupBackupIfNeeded(raw);
+      const parsed = JSON.parse(raw);
       return {
         products: Array.isArray(parsed.products) ? parsed.products : INITIAL_PRODUCTS,
         orders: Array.isArray(parsed.orders) ? parsed.orders : INITIAL_ORDERS,
@@ -708,16 +782,22 @@ function loadStore() {
 }
 
 function saveStore(data) {
+  fs.mkdirSync(__dirname, { recursive: true });
+  const tmpFilePath = `${dbFilePath}.tmp-${process.pid}-${crypto.randomBytes(4).toString('hex')}`;
   try {
-    fs.mkdirSync(__dirname, { recursive: true });
-    const tmpFilePath = `${dbFilePath}.tmp-${process.pid}-${crypto.randomBytes(4).toString('hex')}`;
     fs.writeFileSync(tmpFilePath, JSON.stringify(data, null, 2), 'utf8');
     fs.renameSync(tmpFilePath, dbFilePath);
   } catch (err) {
-    console.warn('Could not persist db.json:', err.message);
+    try {
+      if (fs.existsSync(tmpFilePath)) fs.unlinkSync(tmpFilePath);
+    } catch {
+      // ignore cleanup error
+    }
+    throw new Error(`Failed to persist db.json atomically: ${err.message}`);
   }
 }
 
+let trackingLockouts = loadLockoutsFile();
 const state = loadStore();
 
 export const store = {
@@ -867,31 +947,338 @@ export const store = {
     return orderObj;
   },
 
-  updateOrderStatus(orderId, newStatus, paymentStatus) {
-    const order = this.getOrderById(orderId);
-    if (!order) return null;
-    if (newStatus) {
-      order.orderStatus = newStatus;
-      order.statusHistory = order.statusHistory || [];
-      order.statusHistory.push({
-        status: newStatus,
-        timestamp: new Date().toISOString(),
-        note: `Status updated to "${newStatus}" by Baker's Den staff.`,
-      });
-      if (newStatus === 'Cancelled') {
-        this.releaseCouponRedemptionForOrder(order.orderId, 'Order cancelled by staff');
+  validateOrderStock(items = []) {
+    const insufficient = [];
+    for (const item of items) {
+      const prod = state.products.find((p) => p.id === item.id);
+      const qty = Math.max(1, Number(item.quantity) || 1);
+      if (!prod || !prod.inStock) {
+        insufficient.push({
+          id: item.id,
+          name: prod?.name || item.name || 'Item',
+          reason: 'Sold Out',
+          available: 0,
+        });
+      } else if (typeof prod.stockCount === 'number' && prod.stockCount < qty) {
+        insufficient.push({
+          id: prod.id,
+          name: prod.name,
+          reason:
+            prod.stockCount <= 0 ? 'Sold Out' : `Only ${prod.stockCount} left in stock`,
+          available: Math.max(0, prod.stockCount),
+        });
       }
     }
-    if (paymentStatus && order.payment) {
-      order.payment.status = paymentStatus;
-      if (paymentStatus === 'Failed') {
-        this.releaseCouponRedemptionForOrder(order.orderId, 'Payment marked failed');
-      } else if (paymentStatus === 'Paid') {
-        this.confirmCouponRedemptionForOrder(order.orderId);
+    return insufficient;
+  },
+
+  deductStockForOrderInMemory(order) {
+    if (!order || order.stockDeducted) return { ok: true };
+    const insufficient = this.validateOrderStock(order.items || []);
+    if (insufficient.length > 0) {
+      return { ok: false, outOfStockItems: insufficient };
+    }
+    for (const item of order.items || []) {
+      const prod = state.products.find((p) => p.id === item.id);
+      if (!prod) continue;
+      const qty = Math.max(1, Number(item.quantity) || 1);
+      if (typeof prod.stockCount === 'number') {
+        prod.stockCount = Math.max(0, prod.stockCount - qty);
+        prod.inStock = prod.stockCount > 0;
+        if (!prod.inStock) {
+          prod.badge = 'Sold Out';
+        }
       }
     }
-    saveStore(state);
-    return order;
+    order.stockDeducted = true;
+    return { ok: true };
+  },
+
+  restoreStockForOrderInMemory(order) {
+    if (!order || !order.stockDeducted) return false;
+    for (const item of order.items || []) {
+      const prod = state.products.find((p) => p.id === item.id);
+      if (!prod) continue;
+      const qty = Math.max(1, Number(item.quantity) || 1);
+      if (typeof prod.stockCount === 'number') {
+        prod.stockCount = prod.stockCount + qty;
+        prod.inStock = prod.stockCount > 0;
+        if (prod.inStock && prod.badge === 'Sold Out') {
+          prod.badge = null;
+        }
+      }
+    }
+    order.stockDeducted = false;
+    return true;
+  },
+
+  commitCheckoutOrder({ newOrder, dailyCoupon = null, isCod = true }) {
+    this.expireStaleCouponReservations();
+    const prevSnapshot = JSON.stringify({
+      products: state.products,
+      orders: state.orders,
+      couponRedemptions: state.couponRedemptions,
+      orderSequence: state.orderSequence,
+    });
+
+    try {
+      const stockRes = this.deductStockForOrderInMemory(newOrder);
+      if (!stockRes.ok) {
+        return {
+          ok: false,
+          status: 409,
+          code: 'OUT_OF_STOCK',
+          outOfStockItems: stockRes.outOfStockItems,
+        };
+      }
+
+      if (dailyCoupon?.isDailyCoupon && dailyCoupon.couponId) {
+        const couponRes = this.reserveDailyCouponSlot({
+          couponId: dailyCoupon.couponId,
+          orderId: newOrder.orderId,
+          customer: newOrder.customer,
+          status: isCod ? 'confirmed' : 'reserved',
+          skipSave: true,
+        });
+        if (!couponRes.ok) {
+          Object.assign(state, JSON.parse(prevSnapshot));
+          return {
+            ok: false,
+            status: 400,
+            code: 'COUPON_UNAVAILABLE',
+            error: couponRes.error,
+          };
+        }
+      }
+
+      newOrder.version = 1;
+      newOrder.updatedAt = newOrder.updatedAt || newOrder.createdAt || new Date().toISOString();
+      state.orders.unshift(newOrder);
+      saveStore(state);
+      return { ok: true, order: newOrder };
+    } catch (err) {
+      Object.assign(state, JSON.parse(prevSnapshot));
+      throw err;
+    }
+  },
+
+  checkTrackingCodeLockout(rawCode, now = Date.now()) {
+    const normCode = normalizeOrderId(rawCode);
+    if (!normCode) return { locked: false };
+    const entry = trackingLockouts[normCode];
+    if (!entry) return { locked: false };
+    if (entry.lockedUntil && now < entry.lockedUntil) {
+      const minutesLeft = Math.max(1, Math.ceil((entry.lockedUntil - now) / 60000));
+      return { locked: true, minutesLeft };
+    }
+    if (entry.lockedUntil && now >= entry.lockedUntil) {
+      delete trackingLockouts[normCode];
+      try {
+        saveLockoutsFile(trackingLockouts);
+      } catch {
+        // ignore cleanup failure
+      }
+    }
+    return { locked: false };
+  },
+
+  recordTrackingCodeFailure(rawCode, now = Date.now()) {
+    const normCode = normalizeOrderId(rawCode);
+    if (!normCode) return { locked: false };
+    const windowMs = TRACKING_CONFIG.codeLockoutDurationMs;
+    const prev = trackingLockouts[normCode];
+    const withinWindow = prev && now - (prev.firstFailedAt || now) <= windowMs;
+    const nextCount = withinWindow ? (prev.failedCount || 0) + 1 : 1;
+    const nextEntry = {
+      failedCount: nextCount,
+      firstFailedAt: withinWindow ? prev.firstFailedAt : now,
+      lockedUntil:
+        nextCount >= TRACKING_CONFIG.codeLockoutMaxFailedAttempts
+          ? now + windowMs
+          : null,
+    };
+    trackingLockouts[normCode] = nextEntry;
+    for (const [k, v] of Object.entries(trackingLockouts)) {
+      if (v.lockedUntil && now >= v.lockedUntil) {
+        delete trackingLockouts[k];
+      }
+    }
+    saveLockoutsFile(trackingLockouts);
+    if (nextEntry.lockedUntil) {
+      return {
+        locked: true,
+        minutesLeft: Math.ceil(TRACKING_CONFIG.codeLockoutDurationMs / 60000),
+      };
+    }
+    return { locked: false };
+  },
+
+  clearTrackingCodeFailures(rawCode) {
+    const normCode = normalizeOrderId(rawCode);
+    if (normCode && trackingLockouts[normCode]) {
+      delete trackingLockouts[normCode];
+      saveLockoutsFile(trackingLockouts);
+    }
+  },
+
+  changeOrderStatus(
+    orderIdOrTrack,
+    {
+      orderStatus,
+      paymentStatus,
+      estimatedReadyAt,
+      changedBy = 'staff',
+      expectedVersion,
+      expectedUpdatedAt,
+      forceTransition = false,
+    } = {}
+  ) {
+    const order =
+      this.getOrderById(orderIdOrTrack) || this.getOrderByTrackingId(orderIdOrTrack);
+    if (!order) return { ok: false, notFound: true };
+
+    const currentVersion = Number(order.version) || 1;
+    if (
+      expectedVersion !== undefined &&
+      expectedVersion !== null &&
+      Number(expectedVersion) !== currentVersion
+    ) {
+      return {
+        ok: false,
+        conflict: true,
+        order,
+        message:
+          'This order was updated by another staff member. Refreshing latest order details.',
+      };
+    }
+    if (
+      expectedUpdatedAt &&
+      order.updatedAt &&
+      expectedUpdatedAt !== order.updatedAt
+    ) {
+      return {
+        ok: false,
+        conflict: true,
+        order,
+        message:
+          'This order was updated by another staff member. Refreshing latest order details.',
+      };
+    }
+
+    if (orderStatus && orderStatus !== order.orderStatus) {
+      if (!TRACKING_CONFIG.orderStatuses.includes(orderStatus)) {
+        return { ok: false, invalidTransition: true, message: 'Invalid order status value.' };
+      }
+      const allowed = TRACKING_CONFIG.orderAllowedTransitions?.[order.orderStatus] || [];
+      if (!forceTransition && !allowed.includes(orderStatus)) {
+        return {
+          ok: false,
+          invalidTransition: true,
+          message: `Cannot transition order from "${order.orderStatus}" to "${orderStatus}".`,
+        };
+      }
+    }
+
+    if (paymentStatus && order.payment && paymentStatus !== order.payment.status) {
+      if (!TRACKING_CONFIG.paymentStatuses.includes(paymentStatus)) {
+        return { ok: false, invalidTransition: true, message: 'Invalid payment status value.' };
+      }
+      const allowedPay =
+        TRACKING_CONFIG.paymentAllowedTransitions?.[order.payment.status] || [];
+      if (!forceTransition && !allowedPay.includes(paymentStatus)) {
+        return {
+          ok: false,
+          invalidTransition: true,
+          message: `Cannot change payment status from "${order.payment.status}" to "${paymentStatus}".`,
+        };
+      }
+    }
+
+    const prevSnapshot = JSON.stringify({
+      products: state.products,
+      orders: state.orders,
+      couponRedemptions: state.couponRedemptions,
+    });
+
+    try {
+      const nowIso = new Date().toISOString();
+      order.statusHistory = Array.isArray(order.statusHistory) ? order.statusHistory : [];
+
+      if (orderStatus && orderStatus !== order.orderStatus) {
+        order.orderStatus = orderStatus;
+        order.statusHistory.push({
+          status: orderStatus,
+          changedBy,
+          changedAt: nowIso,
+          timestamp: nowIso,
+        });
+        if (orderStatus === 'Cancelled') {
+          this.releaseCouponRedemptionForOrder(order.orderId, 'Order cancelled by staff', {
+            skipSave: true,
+          });
+          this.restoreStockForOrderInMemory(order);
+        }
+      }
+
+      if (paymentStatus && order.payment && order.payment.status !== paymentStatus) {
+        order.payment.status = paymentStatus;
+        order.statusHistory.push({
+          field: 'paymentStatus',
+          status: paymentStatus,
+          changedBy,
+          changedAt: nowIso,
+          timestamp: nowIso,
+        });
+        if (paymentStatus === 'Failed') {
+          this.releaseCouponRedemptionForOrder(order.orderId, 'Payment marked failed', {
+            skipSave: true,
+          });
+          this.restoreStockForOrderInMemory(order);
+        } else if (paymentStatus === 'Paid') {
+          if (!order.stockDeducted && order.orderStatus !== 'Cancelled') {
+            const reDeduct = this.deductStockForOrderInMemory(order);
+            if (!reDeduct.ok) {
+              Object.assign(state, JSON.parse(prevSnapshot));
+              return {
+                ok: false,
+                outOfStock: true,
+                outOfStockItems: reDeduct.outOfStockItems,
+                message: 'Cannot mark Paid: item(s) sold out since payment failed.',
+              };
+            }
+          }
+          this.confirmCouponRedemptionForOrder(order.orderId, { skipSave: true });
+        }
+      }
+
+      if (estimatedReadyAt !== undefined) {
+        if (!estimatedReadyAt) {
+          order.estimatedReadyAt = null;
+        } else {
+          const parsed = new Date(estimatedReadyAt);
+          if (!Number.isNaN(parsed.getTime())) {
+            order.estimatedReadyAt = parsed.toISOString();
+          }
+        }
+      }
+
+      order.version = currentVersion + 1;
+      order.updatedAt = nowIso;
+      saveStore(state);
+      return { ok: true, order };
+    } catch (err) {
+      Object.assign(state, JSON.parse(prevSnapshot));
+      throw err;
+    }
+  },
+
+  updateOrderStatus(orderId, newStatus, paymentStatus, changedBy = 'staff') {
+    const res = this.changeOrderStatus(orderId, {
+      orderStatus: newStatus,
+      paymentStatus,
+      changedBy,
+    });
+    return res.ok ? res.order : null;
   },
 
   // --- DAILY COUPON PERSISTENCE & REDEMPTIONS ---
@@ -1073,7 +1460,13 @@ export const store = {
     });
   },
 
-  reserveDailyCouponSlot({ couponId, orderId, customer = {}, status = 'reserved' }) {
+  reserveDailyCouponSlot({
+    couponId,
+    orderId,
+    customer = {},
+    status = 'reserved',
+    skipSave = false,
+  }) {
     this.expireStaleCouponReservations();
     const coupon = state.coupons.find((c) => c.id === couponId);
     if (!coupon) {
@@ -1095,7 +1488,7 @@ export const store = {
       if (status === 'confirmed' && existingForOrder.status !== 'confirmed') {
         existingForOrder.status = 'confirmed';
         existingForOrder.updatedAt = new Date().toISOString();
-        saveStore(state);
+        if (!skipSave) saveStore(state);
       }
       return { ok: true, redemption: existingForOrder };
     }
@@ -1129,11 +1522,11 @@ export const store = {
     };
 
     state.couponRedemptions.unshift(redemption);
-    saveStore(state);
+    if (!skipSave) saveStore(state);
     return { ok: true, redemption };
   },
 
-  confirmCouponRedemptionForOrder(orderId) {
+  confirmCouponRedemptionForOrder(orderId, { skipSave = false } = {}) {
     let changed = false;
     for (const r of state.couponRedemptions) {
       if (r.orderId === orderId && r.status === 'reserved') {
@@ -1142,11 +1535,11 @@ export const store = {
         changed = true;
       }
     }
-    if (changed) saveStore(state);
+    if (changed && !skipSave) saveStore(state);
     return changed;
   },
 
-  releaseCouponRedemptionForOrder(orderId, reason = 'Released') {
+  releaseCouponRedemptionForOrder(orderId, reason = 'Released', { skipSave = false } = {}) {
     let changed = false;
     for (const r of state.couponRedemptions) {
       if (r.orderId === orderId && (r.status === 'reserved' || r.status === 'confirmed')) {
@@ -1156,7 +1549,7 @@ export const store = {
         changed = true;
       }
     }
-    if (changed) saveStore(state);
+    if (changed && !skipSave) saveStore(state);
     return changed;
   },
 
@@ -1169,21 +1562,40 @@ export const store = {
   },
 
   addCustomOrder(payload) {
+    const existingIds = new Set(state.customOrders.map((c) => c.orderId));
+    let cid = `BD-${crypto.randomInt(100000, 1000000)}`;
+    while (existingIds.has(cid)) {
+      cid = `BD-${crypto.randomInt(100000, 1000000)}`;
+    }
+    const nowIso = new Date().toISOString();
     const record = {
       ...payload,
-      orderId: payload.orderId || `BD-${Math.floor(100000 + Math.random() * 900000)}`,
+      orderId: payload.orderId || cid,
       status: payload.status || 'Pending Quote',
-      createdAt: payload.createdAt || new Date().toISOString(),
+      statusHistory: [{ status: payload.status || 'Pending Quote', changedBy: 'customer', changedAt: nowIso }],
+      createdAt: payload.createdAt || nowIso,
+      updatedAt: nowIso,
     };
     state.customOrders.unshift(record);
     saveStore(state);
     return record;
   },
 
-  updateCustomOrder(orderId, updates) {
+  updateCustomOrder(orderId, updates, changedBy = 'staff') {
     const idx = state.customOrders.findIndex((o) => o.orderId === orderId);
     if (idx === -1) return null;
-    state.customOrders[idx] = { ...state.customOrders[idx], ...updates };
+    const prev = state.customOrders[idx];
+    const nowIso = new Date().toISOString();
+    const history = Array.isArray(prev.statusHistory) ? [...prev.statusHistory] : [];
+    if (updates.status && updates.status !== prev.status) {
+      history.push({ status: updates.status, changedBy, changedAt: nowIso });
+    }
+    state.customOrders[idx] = {
+      ...prev,
+      ...updates,
+      statusHistory: history,
+      updatedAt: nowIso,
+    };
     saveStore(state);
     return state.customOrders[idx];
   },
@@ -1203,7 +1615,7 @@ export const store = {
   addMessage(payload) {
     const msg = {
       id: `MSG-${Date.now()}`,
-      enquiryId: payload.enquiryId || `ENQ-${Math.floor(10000 + Math.random() * 90000)}`,
+      enquiryId: payload.enquiryId || `ENQ-${crypto.randomInt(10000, 100000)}`,
       name: String(payload.name || '').trim(),
       phone: String(payload.phone || '').trim(),
       email: String(payload.email || '').trim(),

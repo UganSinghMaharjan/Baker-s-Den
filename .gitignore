@@ -5,3 +5,5 @@ uploads/*
 !uploads/.gitkeep
 server/data/admin.json
 server/data/db.backup-*.json
+server/data/backups/
+server/data/tracking-lockouts.json

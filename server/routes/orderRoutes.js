@@ -1,7 +1,5 @@
 import express from 'express';
 import crypto from 'crypto';
-import mongoose from 'mongoose';
-import Order from '../models/Order.js';
 import {
   store,
   withStoreLock,
@@ -24,67 +22,18 @@ const router = express.Router();
 
 export { FREE_DELIVERY_THRESHOLD, STANDARD_DELIVERY_FEE, TAX_RATE };
 
-function isMongoConnected() {
-  return mongoose.connection.readyState === 1;
+function saveOrderRecord(orderData) {
+  return store.saveOrder(orderData);
 }
 
-async function saveOrderRecord(orderData) {
-  store.saveOrder(orderData);
-  if (isMongoConnected()) {
-    try {
-      await Order.findOneAndUpdate({ orderId: orderData.orderId }, orderData, {
-        upsert: true,
-        new: true,
-      });
-    } catch {
-      // keep in store on DB error
-    }
-  }
-  return orderData;
-}
-
-async function findOrderById(orderId) {
+function findOrderById(orderId) {
   if (!isValidOrderIdFormat(orderId)) return null;
-  const fromStore = store.getOrderById(orderId);
-  if (fromStore) return fromStore;
-  if (isMongoConnected()) {
-    try {
-      const cleanId = String(orderId || '').trim().toUpperCase();
-      const doc = await Order.findOne({ orderId: cleanId }).lean();
-      if (doc) {
-        store.saveOrder(doc);
-        return doc;
-      }
-    } catch {
-      // ignore
-    }
-  }
-  return null;
+  return store.getOrderById(orderId);
 }
 
-async function findOrderByTrackingId(rawTrackId) {
+function findOrderByTrackingId(rawTrackId) {
   if (!isValidTrackIdFormat(rawTrackId)) return null;
-  const fromStore = store.getOrderByTrackingId(rawTrackId);
-  if (fromStore) return fromStore;
-  if (isMongoConnected()) {
-    try {
-      const code = normalizeTrackCode(rawTrackId);
-      const cleanFull = `TRK-${code}`;
-      const doc = await Order.findOne({
-        $or: [
-          { trackingId: cleanFull },
-          { trackingId: String(rawTrackId || '').trim().toUpperCase() },
-        ],
-      }).lean();
-      if (doc) {
-        store.saveOrder(doc);
-        return doc;
-      }
-    } catch {
-      // ignore
-    }
-  }
-  return null;
+  return store.getOrderByTrackingId(rawTrackId);
 }
 
 function maskPhoneNumber(rawPhone) {
@@ -228,28 +177,40 @@ router.post('/orders/quote', (req, res) => {
   });
 });
 
-// POST /api/orders (Public custom cake reservation — prices recalculated strictly on server)
-router.post('/orders', (req, res) => {
-  const body = req.body || {};
-  const recalculated = calculateCustomCakePricing(body);
-  const customOrder = store.addCustomOrder({
-    ...body,
-    item: recalculated.item,
-    quantity: recalculated.quantity,
-    unitPrice: recalculated.unitPrice,
-    totalPrice: recalculated.totalPrice,
-  });
-  return res.status(201).json({ order: customOrder });
+// POST /api/orders (Public custom cake reservation — serialized & prices recalculated on server)
+router.post('/orders', async (req, res) => {
+  try {
+    return await withStoreLock(() => {
+      const body = req.body || {};
+      const recalculated = calculateCustomCakePricing(body);
+      const customOrder = store.addCustomOrder({
+        ...body,
+        item: recalculated.item,
+        quantity: recalculated.quantity,
+        unitPrice: recalculated.unitPrice,
+        totalPrice: recalculated.totalPrice,
+      });
+      return res.status(201).json({ order: customOrder });
+    });
+  } catch (err) {
+    return res.status(500).json({ message: err.message || 'Could not save custom order.' });
+  }
 });
 
-// POST /api/contact (Public contact form submission)
-router.post('/contact', (req, res) => {
-  const { name, phone, email, subject, message, enquiryId } = req.body || {};
-  if (!name || !email || !message) {
-    return res.status(400).json({ message: 'Name, email, and message are required.' });
+// POST /api/contact (Public contact form submission — serialized lock)
+router.post('/contact', async (req, res) => {
+  try {
+    return await withStoreLock(() => {
+      const { name, phone, email, subject, message, enquiryId } = req.body || {};
+      if (!name || !email || !message) {
+        return res.status(400).json({ message: 'Name, email, and message are required.' });
+      }
+      const saved = store.addMessage({ name, phone, email, subject, message, enquiryId });
+      return res.status(201).json({ messageRecord: saved });
+    });
+  } catch (err) {
+    return res.status(500).json({ message: err.message || 'Could not submit inquiry.' });
   }
-  const saved = store.addMessage({ name, phone, email, subject, message, enquiryId });
-  return res.status(201).json({ messageRecord: saved });
 });
 
 // POST /api/orders/checkout (Serialized lock to prevent concurrent coupon last-slot race conditions)
@@ -357,22 +318,7 @@ router.post('/orders/checkout', async (req, res) => {
       const hasRazorpayKeys = Boolean(
         process.env.RAZORPAY_KEY_ID && process.env.RAZORPAY_KEY_SECRET
       );
-
-      // Reserve (online payment) or Confirm (COD) daily coupon slot atomically inside the lock
-      if (appliedCoupon?.isDailyCoupon && appliedCoupon.couponId) {
-        const reservation = store.reserveDailyCouponSlot({
-          couponId: appliedCoupon.couponId,
-          orderId,
-          customer,
-          status: isCod ? 'confirmed' : 'reserved',
-        });
-        if (!reservation.ok) {
-          return res.status(400).json({
-            code: 'COUPON_UNAVAILABLE',
-            message: reservation.error,
-          });
-        }
-      }
+      const nowIso = new Date().toISOString();
 
       const newOrder = {
         orderId,
@@ -419,24 +365,46 @@ router.post('/orders/checkout', async (req, res) => {
         statusHistory: [
           {
             status: 'Placed',
-            timestamp: new Date().toISOString(),
+            changedBy: 'customer',
+            changedAt: nowIso,
+            timestamp: nowIso,
             note: 'Order received at Baker’s Den Atelier.',
           },
           ...(isCod
             ? [
                 {
                   status: 'Confirmed',
-                  timestamp: new Date().toISOString(),
+                  changedBy: 'system',
+                  changedAt: nowIso,
+                  timestamp: nowIso,
                   note: 'Confirmed for Cash on Delivery / Pay at Pickup.',
                 },
               ]
             : []),
         ],
-        createdAt: new Date().toISOString(),
+        createdAt: nowIso,
       };
 
-      await saveOrderRecord(newOrder);
-      return res.status(201).json({ orderId, trackingId, order: newOrder });
+      const commit = store.commitCheckoutOrder({
+        newOrder,
+        dailyCoupon: appliedCoupon,
+        isCod,
+      });
+
+      if (!commit.ok) {
+        return res.status(commit.status).json({
+          code: commit.code,
+          message:
+            commit.code === 'OUT_OF_STOCK'
+              ? `Some items in your bag are out of stock or exceed remaining quantity: ${commit.outOfStockItems
+                  .map((i) => `${i.name} (${i.reason})`)
+                  .join(', ')}`
+              : commit.error,
+          outOfStockItems: commit.outOfStockItems,
+        });
+      }
+
+      return res.status(201).json({ orderId, trackingId, order: commit.order });
     });
   } catch (err) {
     return res.status(500).json({ message: err.message || 'Failed to create order.' });
@@ -564,10 +532,10 @@ router.post('/payments/create', async (req, res) => {
   }
 });
 
-// POST /api/payments/verify
+// POST /api/payments/verify (Idempotent, blocks demo bypass when Razorpay configured)
 router.post('/payments/verify', async (req, res) => {
   try {
-    return await withStoreLock(async () => {
+    return await withStoreLock(() => {
       const {
         orderId,
         provider,
@@ -577,23 +545,46 @@ router.post('/payments/verify', async (req, res) => {
         demoOutcome,
       } = req.body || {};
 
-      const order = await findOrderById(orderId);
+      const order = findOrderById(orderId);
       if (!order) {
         return res
           .status(404)
           .json({ message: 'Order not found for payment verification.' });
       }
 
-      if (provider === 'razorpay' && process.env.RAZORPAY_KEY_SECRET) {
+      // Idempotency guard: duplicate callback or webhook must NOT re-mark or revert orderStatus
+      if (order.payment?.status === 'Paid') {
+        return res.json({ verified: true, alreadyPaid: true, order });
+      }
+
+      const hasRazorpayKeys = Boolean(
+        process.env.RAZORPAY_KEY_ID && process.env.RAZORPAY_KEY_SECRET
+      );
+      if (hasRazorpayKeys && provider !== 'razorpay') {
+        return res.status(403).json({
+          verified: false,
+          message: 'Live Razorpay verification is required; demo mode is disabled.',
+        });
+      }
+
+      if (hasRazorpayKeys && provider === 'razorpay') {
         const expectedSig = crypto
           .createHmac('sha256', process.env.RAZORPAY_KEY_SECRET)
           .update(`${razorpay_order_id}|${razorpay_payment_id}`)
           .digest('hex');
 
-        if (expectedSig !== razorpay_signature) {
-          order.payment.status = 'Failed';
-          store.releaseCouponRedemptionForOrder(order.orderId, 'Payment signature failed');
-          await saveOrderRecord(order);
+        const bufExpected = Buffer.from(expectedSig, 'utf8');
+        const bufActual = Buffer.from(String(razorpay_signature || ''), 'utf8');
+        const sigValid =
+          bufExpected.length === bufActual.length &&
+          crypto.timingSafeEqual(bufExpected, bufActual);
+
+        if (!sigValid) {
+          store.changeOrderStatus(order.orderId, {
+            paymentStatus: 'Failed',
+            changedBy: 'payment-gateway',
+            forceTransition: true,
+          });
           return res.status(400).json({
             verified: false,
             message: 'Payment signature verification failed. Please retry.',
@@ -601,23 +592,29 @@ router.post('/payments/verify', async (req, res) => {
           });
         }
 
-        order.payment.status = 'Paid';
         order.payment.transactionId = razorpay_payment_id;
-        order.orderStatus = 'Confirmed';
-        order.statusHistory.push({
-          status: 'Confirmed',
-          timestamp: new Date().toISOString(),
-          note: `Online payment verified (${razorpay_payment_id}).`,
+        const paidRes = store.changeOrderStatus(order.orderId, {
+          orderStatus: order.orderStatus === 'Placed' ? 'Confirmed' : undefined,
+          paymentStatus: 'Paid',
+          changedBy: 'payment-gateway',
+          forceTransition: true,
         });
-        store.confirmCouponRedemptionForOrder(order.orderId);
-        await saveOrderRecord(order);
-        return res.json({ verified: true, order });
+        if (paidRes.outOfStock) {
+          return res.status(409).json({
+            verified: false,
+            code: 'OUT_OF_STOCK',
+            message: paidRes.message,
+          });
+        }
+        return res.json({ verified: true, order: paidRes.order });
       }
 
       if (demoOutcome === 'fail') {
-        order.payment.status = 'Failed';
-        store.releaseCouponRedemptionForOrder(order.orderId, 'Payment failed');
-        await saveOrderRecord(order);
+        store.changeOrderStatus(order.orderId, {
+          paymentStatus: 'Failed',
+          changedBy: 'demo-gateway',
+          forceTransition: true,
+        });
         return res.status(400).json({
           verified: false,
           message:
@@ -626,23 +623,90 @@ router.post('/payments/verify', async (req, res) => {
         });
       }
 
-      const demoTxnId = `pay_demo_${Math.floor(100000 + Math.random() * 900000)}`;
-      order.payment.status = 'Paid';
+      const demoTxnId = `pay_demo_${crypto.randomInt(100000, 1000000)}`;
       order.payment.transactionId = demoTxnId;
-      order.orderStatus = 'Confirmed';
-      order.statusHistory.push({
-        status: 'Confirmed',
-        timestamp: new Date().toISOString(),
-        note: `Demo payment confirmed (${demoTxnId}).`,
+      const demoRes = store.changeOrderStatus(order.orderId, {
+        orderStatus: order.orderStatus === 'Placed' ? 'Confirmed' : undefined,
+        paymentStatus: 'Paid',
+        changedBy: 'demo-gateway',
+        forceTransition: true,
       });
-      store.confirmCouponRedemptionForOrder(order.orderId);
-      await saveOrderRecord(order);
-      return res.json({ verified: true, order });
+      if (demoRes.outOfStock) {
+        return res.status(409).json({
+          verified: false,
+          code: 'OUT_OF_STOCK',
+          message: demoRes.message,
+        });
+      }
+      return res.json({ verified: true, order: demoRes.order });
     });
   } catch (err) {
     return res
       .status(500)
       .json({ message: err.message || 'Payment verification error.' });
+  }
+});
+
+// POST /api/payments/webhook (Server-to-server Razorpay webhook for browser-closed reliability)
+router.post('/payments/webhook', async (req, res) => {
+  try {
+    const webhookSecret = process.env.RAZORPAY_WEBHOOK_SECRET;
+    if (!webhookSecret) {
+      return res.status(503).json({ message: 'Webhook secret not configured.' });
+    }
+    const sigHeader = String(req.headers['x-razorpay-signature'] || '');
+    const rawBody = req.rawBody || Buffer.from(JSON.stringify(req.body || {}), 'utf8');
+    const expectedSig = crypto
+      .createHmac('sha256', webhookSecret)
+      .update(rawBody)
+      .digest('hex');
+
+    const bufA = Buffer.from(expectedSig, 'utf8');
+    const bufB = Buffer.from(sigHeader, 'utf8');
+    if (bufA.length !== bufB.length || !crypto.timingSafeEqual(bufA, bufB)) {
+      return res.status(400).json({ message: 'Invalid webhook signature.' });
+    }
+
+    const event = req.body?.event || '';
+    const paymentEntity = req.body?.payload?.payment?.entity;
+    const gatewayOrderId = paymentEntity?.order_id;
+    const receiptOrderId = paymentEntity?.notes?.orderId;
+
+    return await withStoreLock(() => {
+      const order =
+        store.getOrders().find(
+          (o) =>
+            (gatewayOrderId && o.payment?.gatewayOrderId === gatewayOrderId) ||
+            (receiptOrderId && o.orderId === receiptOrderId)
+        ) || null;
+
+      if (!order) {
+        return res.status(200).json({ received: true, matched: false });
+      }
+
+      if (event === 'payment.captured' || event === 'order.paid') {
+        if (order.payment?.status === 'Paid') {
+          return res.status(200).json({ received: true, alreadyPaid: true });
+        }
+        order.payment.transactionId = paymentEntity?.id || order.payment.transactionId;
+        store.changeOrderStatus(order.orderId, {
+          orderStatus: order.orderStatus === 'Placed' ? 'Confirmed' : undefined,
+          paymentStatus: 'Paid',
+          changedBy: 'razorpay-webhook',
+          forceTransition: true,
+        });
+      } else if (event === 'payment.failed' && order.payment?.status !== 'Paid') {
+        store.changeOrderStatus(order.orderId, {
+          paymentStatus: 'Failed',
+          changedBy: 'razorpay-webhook',
+          forceTransition: true,
+        });
+      }
+
+      return res.status(200).json({ received: true, matched: true });
+    });
+  } catch {
+    return res.status(500).json({ message: 'Webhook processing error.' });
   }
 });
 
