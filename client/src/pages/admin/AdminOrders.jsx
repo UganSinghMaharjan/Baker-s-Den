@@ -1,0 +1,446 @@
+import { useState, useEffect, useMemo } from 'react'
+import api from '../../services/api'
+import { useShop } from '../../context/ShopContext'
+
+const ORDER_STATUSES = [
+  'Placed',
+  'Confirmed',
+  'Baking',
+  'Out for Delivery',
+  'Delivered',
+  'Cancelled',
+]
+
+const PAYMENT_STATUSES = [
+  'Pending Payment',
+  'Pay at Handover',
+  'Paid',
+  'Failed',
+]
+
+export default function AdminOrders() {
+  const { showToast, saveOrderToHistory } = useShop()
+  const [orders, setOrders] = useState([])
+  const [loading, setLoading] = useState(true)
+  const [search, setSearch] = useState('')
+  const [statusFilter, setStatusFilter] = useState('All')
+  const [paymentFilter, setPaymentFilter] = useState('All')
+  const [selectedOrder, setSelectedOrder] = useState(null)
+  const [updatingOrderId, setUpdatingOrderId] = useState(null)
+
+  useEffect(() => {
+    let active = true
+    api
+      .get('/admin/orders')
+      .then((res) => {
+        if (active && Array.isArray(res.data?.orders)) {
+          setOrders(res.data.orders)
+        }
+      })
+      .catch(() => {
+        // handled by interceptor
+      })
+      .finally(() => {
+        if (active) setLoading(false)
+      })
+    return () => {
+      active = false
+    }
+  }, [])
+
+  const filteredOrders = useMemo(() => {
+    const q = search.trim().toLowerCase()
+    return orders.filter((order) => {
+      if (statusFilter !== 'All' && order.orderStatus !== statusFilter) {
+        return false
+      }
+      if (paymentFilter !== 'All' && order.payment?.status !== paymentFilter) {
+        return false
+      }
+      if (q) {
+        const matchId = order.orderId.toLowerCase().includes(q)
+        const matchName = String(order.customer?.name || '')
+          .toLowerCase()
+          .includes(q)
+        const matchPhone = String(order.customer?.phone || '')
+          .toLowerCase()
+          .includes(q)
+        if (!matchId && !matchName && !matchPhone) return false
+      }
+      return true
+    })
+  }, [orders, search, statusFilter, paymentFilter])
+
+  const handleStatusChange = async (orderId, nextOrderStatus, nextPaymentStatus) => {
+    setUpdatingOrderId(orderId)
+    try {
+      const res = await api.patch(`/admin/orders/${encodeURIComponent(orderId)}/status`, {
+        orderStatus: nextOrderStatus,
+        paymentStatus: nextPaymentStatus,
+      })
+      if (res.data?.order) {
+        const updated = res.data.order
+        setOrders((prev) =>
+          prev.map((o) => (o.orderId === orderId ? updated : o))
+        )
+        if (selectedOrder?.orderId === orderId) {
+          setSelectedOrder(updated)
+        }
+        // Sync updated status to localStorage order history so customer /track-order also reflects it immediately
+        saveOrderToHistory(updated)
+        showToast(`Order ${orderId} updated to "${updated.orderStatus}"`)
+      }
+    } catch (err) {
+      showToast(err.response?.data?.message || 'Failed to update order status.')
+    } finally {
+      setUpdatingOrderId(null)
+    }
+  }
+
+  return (
+    <div className="space-y-6">
+      {/* Filter & Search Bar */}
+      <section className="atelier-card p-4 sm:p-5 flex flex-col lg:flex-row lg:items-center justify-between gap-3">
+        <div className="flex-1 max-w-md">
+          <label htmlFor="admin-order-search" className="sr-only">
+            Search orders by ID, customer name, or phone
+          </label>
+          <input
+            id="admin-order-search"
+            type="search"
+            value={search}
+            onChange={(e) => setSearch(e.target.value)}
+            placeholder="Search by Order ID (BD-...), customer name, or phone..."
+            className="atelier-input text-xs"
+          />
+        </div>
+
+        <div className="flex flex-wrap items-center gap-3 text-xs">
+          <div className="flex items-center gap-1.5">
+            <label htmlFor="admin-status-filter" className="font-semibold">
+              Order Status:
+            </label>
+            <select
+              id="admin-status-filter"
+              value={statusFilter}
+              onChange={(e) => setStatusFilter(e.target.value)}
+              className="px-3 pr-8 py-2 rounded-full border text-xs font-semibold cursor-pointer bg-white min-h-[44px] sm:min-h-[36px]"
+              style={{ borderColor: 'var(--border-input)' }}
+            >
+              <option value="All">All Statuses</option>
+              {ORDER_STATUSES.map((st) => (
+                <option key={st} value={st}>
+                  {st}
+                </option>
+              ))}
+            </select>
+          </div>
+
+          <div className="flex items-center gap-1.5">
+            <label htmlFor="admin-payment-filter" className="font-semibold">
+              Payment:
+            </label>
+            <select
+              id="admin-payment-filter"
+              value={paymentFilter}
+              onChange={(e) => setPaymentFilter(e.target.value)}
+              className="px-3 pr-8 py-2 rounded-full border text-xs font-semibold cursor-pointer bg-white min-h-[44px] sm:min-h-[36px]"
+              style={{ borderColor: 'var(--border-input)' }}
+            >
+              <option value="All">All Payments</option>
+              {PAYMENT_STATUSES.map((pst) => (
+                <option key={pst} value={pst}>
+                  {pst}
+                </option>
+              ))}
+            </select>
+          </div>
+        </div>
+      </section>
+
+      {/* Orders Table */}
+      <section className="atelier-card overflow-hidden">
+        {loading ? (
+          <div className="p-10 text-center text-xs">Loading orders&hellip;</div>
+        ) : filteredOrders.length === 0 ? (
+          <div className="p-10 text-center text-xs" style={{ color: 'var(--text-secondary)' }}>
+            No orders match your current filters.
+          </div>
+        ) : (
+          <div className="overflow-x-auto">
+            <table className="w-full text-xs border-collapse">
+              <thead>
+                <tr
+                  className="border-b text-left"
+                  style={{
+                    backgroundColor: 'var(--bg-subtle)',
+                    borderColor: 'var(--border-light)',
+                    color: 'var(--text-muted)',
+                  }}
+                >
+                  <th className="py-3 px-4 font-semibold">Order ID</th>
+                  <th className="py-3 px-4 font-semibold">Customer</th>
+                  <th className="py-3 px-4 font-semibold">Handover Slot</th>
+                  <th className="py-3 px-4 font-semibold">Payment</th>
+                  <th className="py-3 px-4 font-semibold">Order Status</th>
+                  <th className="py-3 px-4 font-semibold text-right">Total</th>
+                  <th className="py-3 px-4 font-semibold text-right">Actions</th>
+                </tr>
+              </thead>
+              <tbody>
+                {filteredOrders.map((order) => (
+                  <tr
+                    key={order.orderId}
+                    className="border-b last:border-b-0 hover:bg-[#fdf6f2]"
+                    style={{ borderColor: 'var(--border-light)' }}
+                  >
+                    <td className="py-3.5 px-4 font-bold whitespace-nowrap">{order.orderId}</td>
+                    <td className="py-3.5 px-4">
+                      <p className="font-bold">{order.customer?.name}</p>
+                      <p className="text-[11px]" style={{ color: 'var(--text-muted)' }}>
+                        {order.customer?.phone}
+                      </p>
+                    </td>
+                    <td className="py-3.5 px-4">
+                      <p className="font-semibold">{order.delivery?.date}</p>
+                      <p className="text-[11px]" style={{ color: 'var(--text-muted)' }}>
+                        {order.delivery?.slot} (
+                        {order.delivery?.method === 'pickup' ? 'Pickup' : 'Delivery'})
+                      </p>
+                    </td>
+                    <td className="py-3.5 px-4">
+                      <select
+                        aria-label={`Payment status for ${order.orderId}`}
+                        disabled={updatingOrderId === order.orderId}
+                        value={order.payment?.status || 'Pay at Handover'}
+                        onChange={(e) =>
+                          handleStatusChange(order.orderId, undefined, e.target.value)
+                        }
+                        className="px-2.5 pr-7 py-1 rounded-full border text-[11px] font-bold cursor-pointer bg-white min-h-[44px] sm:min-h-[34px]"
+                        style={{ borderColor: 'var(--border-input)' }}
+                      >
+                        {PAYMENT_STATUSES.map((pst) => (
+                          <option key={pst} value={pst}>
+                            {pst}
+                          </option>
+                        ))}
+                      </select>
+                    </td>
+                    <td className="py-3.5 px-4">
+                      <select
+                        aria-label={`Order status for ${order.orderId}`}
+                        disabled={updatingOrderId === order.orderId}
+                        value={order.orderStatus}
+                        onChange={(e) =>
+                          handleStatusChange(order.orderId, e.target.value, undefined)
+                        }
+                        className="px-3 pr-7 py-1.5 rounded-full border text-xs font-bold cursor-pointer min-h-[44px] sm:min-h-[34px]"
+                        style={{
+                          backgroundColor:
+                            order.orderStatus === 'Cancelled'
+                              ? 'var(--error-bg)'
+                              : 'var(--success-bg)',
+                          borderColor:
+                            order.orderStatus === 'Cancelled' ? '#f5b5b5' : '#b7dec0',
+                          color:
+                            order.orderStatus === 'Cancelled'
+                              ? 'var(--error-color)'
+                              : 'var(--success-color)',
+                        }}
+                      >
+                        {ORDER_STATUSES.map((st) => (
+                          <option key={st} value={st}>
+                            {st}
+                          </option>
+                        ))}
+                      </select>
+                    </td>
+                    <td className="py-3.5 px-4 text-right font-serif-editorial text-lg font-bold">
+                      ₹{Number(order.totals?.grandTotal || 0).toLocaleString('en-IN')}
+                    </td>
+                    <td className="py-3.5 px-4 text-right">
+                      <button
+                        type="button"
+                        onClick={() => setSelectedOrder(order)}
+                        className="px-3.5 py-1.5 rounded-full text-xs font-bold border hover:bg-[#fceee6] cursor-pointer whitespace-nowrap min-h-[44px] sm:min-h-[34px]"
+                        style={{
+                          backgroundColor: 'var(--bg-card)',
+                          borderColor: 'var(--border-selected)',
+                          color: 'var(--accent-brown)',
+                        }}
+                      >
+                        View Details
+                      </button>
+                    </td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
+        )}
+      </section>
+
+      {/* Order Detail Modal */}
+      {selectedOrder && (
+        <div
+          className="fixed inset-0 z-50 flex items-center justify-center p-4"
+          role="dialog"
+          aria-modal="true"
+          aria-labelledby="order-detail-title"
+        >
+          <div
+            className="fixed inset-0 bg-black/45 backdrop-blur-xs"
+            onClick={() => setSelectedOrder(null)}
+          />
+          <div
+            className="relative z-10 w-full max-w-2xl max-h-[90vh] overflow-y-auto rounded-3xl border p-6 shadow-2xl space-y-5"
+            style={{
+              backgroundColor: 'var(--bg-card)',
+              borderColor: 'var(--border-card)',
+            }}
+          >
+            <div
+              className="flex items-center justify-between pb-4 border-b"
+              style={{ borderColor: 'var(--border-light)' }}
+            >
+              <div>
+                <h2
+                  id="order-detail-title"
+                  className="font-serif-editorial text-2xl font-bold"
+                >
+                  Order {selectedOrder.orderId}
+                </h2>
+                <p className="text-xs" style={{ color: 'var(--text-muted)' }}>
+                  Placed on{' '}
+                  {new Date(
+                    selectedOrder.createdAt || '2026-11-25T09:00:00.000Z'
+                  ).toLocaleString('en-IN', {
+                    dateStyle: 'medium',
+                    timeStyle: 'short',
+                  })}
+                </p>
+              </div>
+              <button
+                type="button"
+                onClick={() => setSelectedOrder(null)}
+                className="w-11 h-11 sm:w-8 sm:h-8 rounded-full border inline-flex items-center justify-center cursor-pointer shrink-0"
+                style={{ borderColor: 'var(--border-input)' }}
+                aria-label="Close order details"
+              >
+                ✕
+              </button>
+            </div>
+
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-4 text-xs">
+              <div
+                className="p-3.5 rounded-2xl border"
+                style={{
+                  backgroundColor: 'var(--bg-subtle)',
+                  borderColor: 'var(--border-light)',
+                }}
+              >
+                <p className="font-bold uppercase text-[10px] mb-1" style={{ color: 'var(--text-muted)' }}>
+                  Customer
+                </p>
+                <p className="font-bold">{selectedOrder.customer?.name}</p>
+                <p>{selectedOrder.customer?.phone}</p>
+                <p>{selectedOrder.customer?.email}</p>
+              </div>
+
+              <div
+                className="p-3.5 rounded-2xl border"
+                style={{
+                  backgroundColor: 'var(--bg-subtle)',
+                  borderColor: 'var(--border-light)',
+                }}
+              >
+                <p className="font-bold uppercase text-[10px] mb-1" style={{ color: 'var(--text-muted)' }}>
+                  Fulfillment ({selectedOrder.delivery?.method})
+                </p>
+                {selectedOrder.delivery?.method === 'pickup' ? (
+                  <p className="font-semibold">Store Pickup at Carmichael Road Studio</p>
+                ) : (
+                  <p className="font-semibold">
+                    {selectedOrder.delivery?.addressLine1},{' '}
+                    {selectedOrder.delivery?.addressLine2
+                      ? `${selectedOrder.delivery.addressLine2}, `
+                      : ''}
+                    {selectedOrder.delivery?.city} {selectedOrder.delivery?.postalCode}
+                  </p>
+                )}
+                <p className="mt-1">
+                  <strong>Slot:</strong> {selectedOrder.delivery?.date} •{' '}
+                  {selectedOrder.delivery?.slot}
+                </p>
+              </div>
+            </div>
+
+            {/* Line Items */}
+            <div className="space-y-2">
+              <h3 className="text-xs font-bold uppercase tracking-wider" style={{ color: 'var(--text-muted)' }}>
+                Ordered Bakes
+              </h3>
+              <ul className="divide-y border rounded-2xl px-4" style={{ borderColor: 'var(--border-light)' }}>
+                {selectedOrder.items?.map((item) => (
+                  <li
+                    key={item.id}
+                    className="py-2.5 flex items-center justify-between text-xs"
+                  >
+                    <div className="flex items-center gap-2.5">
+                      {item.image && (
+                        <img
+                          src={item.image}
+                          alt={item.name}
+                          className="w-9 h-9 rounded-lg object-cover"
+                        />
+                      )}
+                      <div>
+                        <p className="font-bold">{item.name}</p>
+                        <p className="text-[11px]" style={{ color: 'var(--text-muted)' }}>
+                          Qty: {item.quantity} &times; ₹{item.price?.toLocaleString('en-IN')}
+                        </p>
+                      </div>
+                    </div>
+                    <span className="font-bold">
+                      ₹{(item.lineTotal || item.price * item.quantity).toLocaleString('en-IN')}
+                    </span>
+                  </li>
+                ))}
+              </ul>
+            </div>
+
+            {/* Status Update inside Modal */}
+            <div
+              className="pt-4 border-t flex flex-wrap items-center justify-between gap-3 text-xs"
+              style={{ borderColor: 'var(--border-light)' }}
+            >
+              <div className="flex items-center gap-2">
+                <label htmlFor="modal-order-status" className="font-bold">
+                  Update Timeline Status:
+                </label>
+                <select
+                  id="modal-order-status"
+                  value={selectedOrder.orderStatus}
+                  onChange={(e) =>
+                    handleStatusChange(selectedOrder.orderId, e.target.value, undefined)
+                  }
+                  className="px-3 pr-8 py-1.5 rounded-full border font-bold cursor-pointer bg-white min-h-[44px] sm:min-h-[36px]"
+                  style={{ borderColor: 'var(--border-selected)' }}
+                >
+                  {ORDER_STATUSES.map((st) => (
+                    <option key={st} value={st}>
+                      {st}
+                    </option>
+                  ))}
+                </select>
+              </div>
+              <span className="font-serif-editorial text-2xl font-bold">
+                Total: ₹{Number(selectedOrder.totals?.grandTotal || 0).toLocaleString('en-IN')}
+              </span>
+            </div>
+          </div>
+        </div>
+      )}
+    </div>
+  )
+}
