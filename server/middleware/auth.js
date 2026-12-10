@@ -2,6 +2,7 @@ import jwt from 'jsonwebtoken';
 import fs from 'fs';
 import path from 'path';
 import { fileURLToPath } from 'url';
+import { TRACKING_CONFIG } from '../config/trackingConfig.js';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const adminJsonPath = path.resolve(__dirname, '../data/admin.json');
@@ -160,15 +161,24 @@ export function resetCouponRateLimits() {
   couponAttemptsByIp.clear();
 }
 
-// Rate limiter for public GET /api/orders/track/:orderId & /invoice (10 requests/min/IP)
+// Rate limiter for public POST /api/orders/track & /invoice (per IP)
 const trackAttemptsByIp = new Map();
-const TRACK_MAX_ATTEMPTS = 10;
-const TRACK_WINDOW_MS = 60 * 1000;
+const TRACK_MAX_ATTEMPTS = Number(TRACKING_CONFIG.ipMaxAttempts) || 10;
+const TRACK_WINDOW_MS = Number(TRACKING_CONFIG.ipWindowMs) || 60 * 1000;
 
 export function trackAndInvoiceRateLimiter(req, res, next) {
   const ip = getClientIp(req);
   const now = Date.now();
   const entry = trackAttemptsByIp.get(ip);
+
+  // Prune expired IP entries occasionally so map stays bounded
+  if (trackAttemptsByIp.size > 500) {
+    for (const [k, v] of trackAttemptsByIp.entries()) {
+      if (now - v.windowStart > TRACK_WINDOW_MS) {
+        trackAttemptsByIp.delete(k);
+      }
+    }
+  }
 
   if (entry && now - entry.windowStart <= TRACK_WINDOW_MS) {
     if (entry.count >= TRACK_MAX_ATTEMPTS) {

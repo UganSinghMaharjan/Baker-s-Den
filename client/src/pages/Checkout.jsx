@@ -385,7 +385,13 @@ export default function Checkout() {
     }
   }
 
-  const finalizeSuccessfulOrder = (confirmedOrder) => {
+  const finalizeSuccessfulOrder = (confirmedOrder, submittedPhoneLast4 = '') => {
+    const publicCode = confirmedOrder.trackingCode || confirmedOrder.trackingId
+    const fallbackDigits = String(confirmedOrder.customer?.phone || '')
+      .replace(/\D/g, '')
+      .slice(-4)
+    const last4 = submittedPhoneLast4 || fallbackDigits
+
     setOrderCompletedRedirecting(true)
     saveOrderToHistory(confirmedOrder)
     try {
@@ -394,10 +400,10 @@ export default function Checkout() {
       // ignore
     }
     clearCart()
-    showToast(`Order ${confirmedOrder.orderId} confirmed!`)
-    navigate(`/order-success/${confirmedOrder.orderId}`, {
+    showToast(`Order ${publicCode} confirmed!`)
+    navigate(`/order-success/${encodeURIComponent(publicCode)}`, {
       replace: true,
-      state: { order: confirmedOrder },
+      state: { orderReceipt: confirmedOrder, phoneLast4: last4 },
     })
   }
 
@@ -478,7 +484,6 @@ export default function Checkout() {
             setIsSubmitting(false)
             return
           }
-
           // Slow network / timeout safety: retry once with identical idempotencyKey before falling back
           try {
             const retried = await paymentService.createOrderOnServer(checkoutPayload)
@@ -509,20 +514,18 @@ export default function Checkout() {
             // Graceful offline fallback ONLY when the backend server is confirmed unreachable
             if (paymentMethod === 'cod') {
               const alphabet = 'ABCDEFGHJKMNPQRSTUVWXYZ23456789'
-              const bytes = new Uint8Array(6)
-              const orderDigits = new Uint8Array(2)
-              window.crypto.getRandomValues(bytes)
-              window.crypto.getRandomValues(orderDigits)
               let suffix = ''
-              for (let i = 0; i < bytes.length; i += 1) {
-                suffix += alphabet[bytes[i] % alphabet.length]
+              while (!suffix || /^\d+$/.test(suffix)) {
+                const bytes = new Uint8Array(6)
+                window.crypto.getRandomValues(bytes)
+                suffix = ''
+                for (let i = 0; i < bytes.length; i += 1) {
+                  suffix += alphabet[bytes[i] % alphabet.length]
+                }
               }
-              const seqDigits = String(1000 + ((orderDigits[0] * 256 + orderDigits[1]) % 8999))
-              const fallbackId = `BD-2026${seqDigits}`
-              const fallbackTrackingId = `TRK-${suffix}`
+              const fallbackCode = `BD-${suffix}`
               const offlineOrder = {
-                orderId: fallbackId,
-                trackingId: fallbackTrackingId,
+                trackingCode: fallbackCode,
                 isOfflineFallback: true,
                 createdAt: new Date().toISOString(),
                 items: pricing.lineItems,
@@ -533,7 +536,7 @@ export default function Checkout() {
                   method: 'cod',
                   provider: 'cod',
                   status: 'Pay at Handover',
-                  transactionId: `COD-${fallbackId}`,
+                  transactionId: `COD-${fallbackCode}`,
                 },
                 couponCode: pricing.appliedCoupon?.code || '',
                 discountAmount: pricing.totals.discount,
@@ -546,13 +549,13 @@ export default function Checkout() {
                 statusHistory: [
                   {
                     status: 'Placed',
-                    timestamp: new Date().toISOString(),
-                    note: 'Order saved locally (Offline COD Fallback).',
+                    changedBy: 'customer',
+                    changedAt: new Date().toISOString(),
                   },
                   {
                     status: 'Confirmed',
-                    timestamp: new Date().toISOString(),
-                    note: 'Confirmed for Cash on Delivery / Pay at Pickup.',
+                    changedBy: 'system',
+                    changedAt: new Date().toISOString(),
                   },
                 ],
               }
@@ -621,6 +624,7 @@ export default function Checkout() {
     try {
       const res = await paymentService.verifyPayment({
         method: paymentMethod,
+        trackingCode: order.trackingCode || order.orderId,
         orderId: order.orderId,
         provider: 'demo',
         demoOutcome: outcome,
@@ -1743,7 +1747,8 @@ export default function Checkout() {
                 }}
               >
                 <p>
-                  <strong>Order Reference:</strong> {demoModalSession.order.orderId}
+                  <strong>Tracking Code:</strong>{' '}
+                  {demoModalSession.order.trackingCode || demoModalSession.order.orderId}
                 </p>
                 <p>
                   <strong>Method:</strong>{' '}

@@ -43,18 +43,26 @@ export async function copyTextToClipboard(text) {
   return false
 }
 
-export async function downloadOrderInvoicePdf(orderId, { isAdmin = false } = {}) {
-  const cleanId = String(orderId || '').trim().toUpperCase()
+export async function downloadOrderInvoicePdf(
+  orderIdOrCode,
+  { isAdmin = false, phoneLast4 = '' } = {}
+) {
+  const cleanId = String(orderIdOrCode || '').trim().toUpperCase()
   if (!cleanId) {
-    throw new Error('Missing Order ID.')
+    throw new Error('Missing Tracking Code.')
   }
 
-  const endpoint = isAdmin
-    ? `/admin/orders/${encodeURIComponent(cleanId)}/invoice`
-    : `/orders/${encodeURIComponent(cleanId)}/invoice`
-
   try {
-    const response = await api.get(endpoint, { responseType: 'blob' })
+    const response = isAdmin
+      ? await api.get(`/admin/orders/${encodeURIComponent(cleanId)}/invoice`, {
+          responseType: 'blob',
+        })
+      : await api.post(
+          '/orders/invoice',
+          { code: cleanId, phoneLast4: String(phoneLast4 || '').trim() },
+          { responseType: 'blob' }
+        )
+
     const contentDisposition = response.headers?.['content-disposition'] || ''
     const match = contentDisposition.match(/filename="?([^"]+)"?/i)
     const filename = match?.[1] || `Invoice-${cleanId}.pdf`

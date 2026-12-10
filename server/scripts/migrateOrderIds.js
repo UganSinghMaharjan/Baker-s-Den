@@ -1,7 +1,11 @@
 import fs from 'fs';
 import path from 'path';
 import { fileURLToPath } from 'url';
-import { generateCryptoSuffix, normalizeTrackCode } from '../data/store.js';
+import {
+  generateCryptoSuffix,
+  isValidPublicTrackingCode,
+  normalizeTrackingCodeInput,
+} from '../data/store.js';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const dbPath = path.resolve(__dirname, '../data/db.json');
@@ -21,6 +25,7 @@ function runMigration() {
   const orders = Array.isArray(parsed.orders) ? parsed.orders : [];
   let maxSeq = Number(parsed.orderSequence) || 20260015;
   const usedOrderIds = new Set();
+  const usedTrackingNorms = new Set();
 
   for (const o of orders) {
     if (o.orderId) {
@@ -31,15 +36,15 @@ function runMigration() {
         if (n > maxSeq) maxSeq = n;
       }
     }
+    if (o.trackingId && isValidPublicTrackingCode(o.trackingId)) {
+      usedTrackingNorms.add(normalizeTrackingCodeInput(o.trackingId));
+    }
   }
-
-  const usedTrackCodes = new Set(
-    orders.filter((o) => o.trackingId).map((o) => normalizeTrackCode(o.trackingId))
-  );
 
   let updatedCount = 0;
   for (const order of orders) {
     let touched = false;
+
     if (!order.orderId || typeof order.orderId !== 'string' || !order.orderId.trim()) {
       maxSeq += 1;
       while (usedOrderIds.has(`BD-${maxSeq}`)) {
@@ -50,14 +55,36 @@ function runMigration() {
       touched = true;
     }
 
-    if (!order.trackingId || typeof order.trackingId !== 'string' || !order.trackingId.trim()) {
-      let suffix = generateCryptoSuffix(6);
-      while (usedTrackCodes.has(suffix)) {
-        suffix = generateCryptoSuffix(6);
+    if (!order.trackingId || !isValidPublicTrackingCode(order.trackingId)) {
+      if (order.trackingId && String(order.trackingId).toUpperCase().startsWith('TRK-')) {
+        order.legacyTrackingId = order.trackingId;
       }
-      order.trackingId = `TRK-${suffix}`;
-      usedTrackCodes.add(suffix);
+      let candidate = '';
+      while (!candidate) {
+        const suffix = generateCryptoSuffix(6);
+        if (/^\d+$/.test(suffix)) continue;
+        const c = `BD-${suffix}`;
+        const norm = normalizeTrackingCodeInput(c);
+        if (!usedTrackingNorms.has(norm) && !usedOrderIds.has(c)) {
+          candidate = c;
+          usedTrackingNorms.add(norm);
+        }
+      }
+      order.trackingId = candidate;
       touched = true;
+    }
+
+    if (Array.isArray(order.statusHistory)) {
+      const normalizedHistory = order.statusHistory.map((entry) => ({
+        status: entry.to || entry.status || order.orderStatus || 'Placed',
+        changedBy: entry.changedBy || (entry.status === 'Placed' ? 'customer' : 'staff'),
+        changedAt: entry.changedAt || entry.timestamp || order.createdAt || new Date().toISOString(),
+        ...(entry.field ? { field: entry.field } : {}),
+      }));
+      if (JSON.stringify(normalizedHistory) !== JSON.stringify(order.statusHistory)) {
+        order.statusHistory = normalizedHistory;
+        touched = true;
+      }
     }
 
     if (touched) updatedCount += 1;
@@ -69,9 +96,11 @@ function runMigration() {
     const tmpPath = `${dbPath}.tmp-${process.pid}`;
     fs.writeFileSync(tmpPath, JSON.stringify(parsed, null, 2), 'utf8');
     fs.renameSync(tmpPath, dbPath);
-    console.log(`Migrated ${updatedCount} existing order(s) to ensure both Order ID and Track ID.`);
+    console.log(
+      `Migrated ${updatedCount} existing order(s) to BD-XXXXXX tracking codes and normalized statusHistory.`
+    );
   } else {
-    console.log(`All ${orders.length} existing order(s) already have both Order ID and Track ID.`);
+    console.log(`All ${orders.length} existing order(s) already have valid BD-XXXXXX tracking codes.`);
   }
 }
 

@@ -259,7 +259,10 @@ router.get('/orders/:orderId/invoice', async (req, res) => {
     const originHeader = req.get('origin') || process.env.CLIENT_ORIGIN || 'http://localhost:5173';
     const pdfBuffer = await generateOrderInvoicePdf(order, { clientOrigin: originHeader });
     res.setHeader('Content-Type', 'application/pdf');
-    res.setHeader('Content-Disposition', `attachment; filename="Invoice-${order.orderId}.pdf"`);
+    res.setHeader(
+      'Content-Disposition',
+      `attachment; filename="Invoice-${order.trackingId || order.orderId}.pdf"`
+    );
     res.setHeader('Cache-Control', 'no-store');
     return res.send(pdfBuffer);
   } catch {
@@ -269,13 +272,25 @@ router.get('/orders/:orderId/invoice', async (req, res) => {
 
 // PATCH /api/admin/orders/:orderId/status (Serialized lock + optimistic version concurrency guard + transition rules)
 router.patch('/orders/:orderId/status', async (req, res) => {
-  const { orderStatus, paymentStatus, expectedVersion, expectedUpdatedAt, forceTransition } =
-    req.body || {};
+  const {
+    orderStatus,
+    paymentStatus,
+    estimatedReadyAt,
+    expectedVersion,
+    expectedUpdatedAt,
+    forceTransition,
+  } = req.body || {};
   if (orderStatus && !TRACKING_CONFIG.orderStatuses.includes(orderStatus)) {
     return res.status(400).json({ message: 'Invalid order status value.' });
   }
   if (paymentStatus && !TRACKING_CONFIG.paymentStatuses.includes(paymentStatus)) {
     return res.status(400).json({ message: 'Invalid payment status value.' });
+  }
+  if (estimatedReadyAt !== undefined && estimatedReadyAt !== null && estimatedReadyAt !== '') {
+    const parsed = new Date(estimatedReadyAt);
+    if (Number.isNaN(parsed.getTime())) {
+      return res.status(400).json({ message: 'Invalid estimatedReadyAt date/time.' });
+    }
   }
 
   try {
@@ -283,6 +298,7 @@ router.patch('/orders/:orderId/status', async (req, res) => {
       store.changeOrderStatus(req.params.orderId, {
         orderStatus,
         paymentStatus,
+        estimatedReadyAt,
         expectedVersion,
         expectedUpdatedAt,
         forceTransition: Boolean(forceTransition),

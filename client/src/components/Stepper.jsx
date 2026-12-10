@@ -32,7 +32,7 @@ export default function Stepper({
   isCancelled = false,
 }) {
   const listLayoutClass = verticalOnMobile
-    ? `flex flex-col sm:grid gap-2.5 sm:gap-3`
+    ? `flex flex-col md:grid gap-2.5 md:gap-3`
     : 'grid grid-cols-4 gap-1 sm:gap-3'
 
   const gridStyle = verticalOnMobile
@@ -67,15 +67,17 @@ export default function Stepper({
 
       <ol className={listLayoutClass} style={gridStyle}>
         {steps.map((step, index) => {
-          const isCurrent = !isCancelled && currentStep === step.id
+          const isFinalComplete =
+            !interactive && !isCancelled && step.id === steps.length && currentStep >= steps.length
+          const isCurrent = !isCancelled && !isFinalComplete && currentStep === step.id
           const isCompleted =
-            !isCancelled && (step.id < currentStep || step.id <= maxCompletedStep)
+            !isCancelled && (isFinalComplete || step.id < currentStep || step.id <= maxCompletedStep)
           const isClickable =
             interactive && step.id <= Math.max(currentStep, maxCompletedStep + 1)
           const stepTime = formatStepTimestamp(timestamps?.[step.id])
 
           const cardClassName = verticalOnMobile
-            ? 'w-full min-h-[52px] sm:min-h-[64px] flex flex-row sm:flex-col items-center sm:items-start justify-start gap-3 sm:gap-1.5 px-3.5 py-2.5 sm:p-3 rounded-2xl border text-left transition-all'
+            ? 'w-full min-h-[52px] md:min-h-[68px] flex flex-row md:flex-col items-center md:items-start justify-start gap-3 md:gap-1.5 px-3.5 py-2.5 md:p-3 rounded-2xl border text-left transition-all'
             : `w-full min-h-[58px] sm:min-h-[44px] flex flex-col sm:flex-row items-center justify-center sm:justify-start gap-1 sm:gap-2.5 px-1 py-2 sm:px-3.5 sm:py-2.5 rounded-2xl border text-center sm:text-left transition-all focus:outline-none focus-visible:ring-2 focus-visible:ring-[#8c5338] ${
                 isClickable ? 'cursor-pointer' : 'cursor-not-allowed opacity-50'
               }`

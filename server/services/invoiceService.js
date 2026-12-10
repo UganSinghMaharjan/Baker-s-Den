@@ -37,9 +37,8 @@ export async function generateOrderInvoicePdf(order, options = {}) {
     options.clientOrigin || process.env.CLIENT_ORIGIN || 'http://localhost:5173'
   ).replace(/\/+$/, '');
 
-  const trackCode = order.trackingId || order.orderId;
-  const trackShortCode = String(trackCode).replace(/^TRK-/i, '');
-  const trackUrl = `${clientOrigin}/track?id=${encodeURIComponent(trackCode)}`;
+  const trackingCode = order.trackingId || 'BD-PENDING';
+  const trackUrl = `${clientOrigin}/track?id=${encodeURIComponent(trackingCode)}`;
   const qrBuffer = await QRCode.toBuffer(trackUrl, {
     type: 'png',
     width: 140,
@@ -85,14 +84,13 @@ export async function generateOrderInvoicePdf(order, options = {}) {
       .font('Helvetica')
       .fontSize(9.5)
       .fillColor('#6e5244')
-      .text(`Invoice No: INV-${order.orderId}`, 350, 62, { width: 203, align: 'right' })
-      .text(`Order ID: ${order.orderId}`, 350, 75, { width: 203, align: 'right' })
-      .text(`Track ID: ${trackCode}`, 350, 88, { width: 203, align: 'right' })
-      .text(`Order Date: ${formatNptDateTime(order.createdAt)}`, 335, 101, {
+      .text(`Invoice No: INV-${trackingCode}`, 350, 62, { width: 203, align: 'right' })
+      .text(`Tracking Code: ${trackingCode}`, 350, 76, { width: 203, align: 'right' })
+      .text(`Order Date: ${formatNptDateTime(order.createdAt)}`, 335, 90, {
         width: 218,
         align: 'right',
       })
-      .text(`Invoice Date: ${formatNptDateTime(new Date().toISOString())}`, 335, 114, {
+      .text(`Invoice Date: ${formatNptDateTime(new Date().toISOString())}`, 335, 104, {
         width: 218,
         align: 'right',
       });
@@ -183,7 +181,18 @@ export async function generateOrderInvoicePdf(order, options = {}) {
         width: colW - 24,
       });
 
-    if (order.gift?.isGift && order.gift?.recipientName) {
+    if (order.estimatedReadyAt) {
+      doc
+        .font('Helvetica-Bold')
+        .fontSize(8.5)
+        .fillColor('#4f2e1b')
+        .text(
+          `Est. Ready: ${formatNptDateTime(order.estimatedReadyAt)}`,
+          rightBoxX + 12,
+          boxY + 73,
+          { width: colW - 24 }
+        );
+    } else if (order.gift?.isGift && order.gift?.recipientName) {
       doc
         .font('Helvetica-Oblique')
         .fontSize(8.5)
@@ -311,7 +320,7 @@ export async function generateOrderInvoicePdf(order, options = {}) {
       .fontSize(9.5)
       .fillColor('#3b2115')
       .text(
-        `Enter your Track ID at ${clientOrigin}/track (or scan QR):`,
+        `Enter this code and your phone's last 4 digits at ${clientOrigin}/track (or scan QR):`,
         left + 16,
         y + 30,
         { width: 365 }
@@ -321,16 +330,16 @@ export async function generateOrderInvoicePdf(order, options = {}) {
       .font('Helvetica-Bold')
       .fontSize(22)
       .fillColor('#4f2e1b')
-      .text(trackCode, left + 16, y + 54, { width: 365 });
+      .text(trackingCode, left + 16, y + 54, { width: 365 });
 
     doc
       .font('Helvetica')
       .fontSize(8)
       .fillColor('#6e5244')
       .text(
-        `Order ID: ${order.orderId}  |  Quick tip: type "${trackShortCode}" without prefix on /track`,
+        'Present this invoice during delivery or Baluwatar studio pickup. Keep your code private.',
         left + 16,
-        y + 86,
+        y + 88,
         { width: 365 }
       );
 

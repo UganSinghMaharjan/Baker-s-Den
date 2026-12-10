@@ -52,93 +52,38 @@ const INITIAL_CART = [
   },
 ]
 
-const SAMPLE_PAST_ORDER = {
-  orderId: 'BD-20260008',
-  createdAt: '2026-11-18T09:15:00.000Z',
-  items: [
-    {
-      id: 'prod-2',
-      name: 'Tahitian Vanilla & Strawberry Chantilly',
-      category: 'Cakes',
-      weight: '700g (Serves 6–8)',
-      image: '/products/strawberry-chantilly-cake.jpg',
-      price: 1850,
-      quantity: 1,
-      lineTotal: 1850,
-    },
-    {
-      id: 'prod-7',
-      name: 'Fleur de Sel Dark Chocolate Chunk Cookies',
-      category: 'Cookies',
-      weight: '360g (Box of 6)',
-      image: '/products/sea-salt-choco-cookie.jpg',
-      price: 580,
-      quantity: 1,
-      lineTotal: 580,
-    },
-  ],
-  customer: {
-    name: 'Clara Montgomery',
-    phone: '+977 98012 34567',
-    email: 'clara.m@designersguild.com',
-  },
-  delivery: {
-    method: 'delivery',
-    addressLine1: 'Baluwatar Road',
-    addressLine2: '',
-    city: 'Kathmandu',
-    area: 'Baluwatar',
-    postalCode: '44600',
-    notes: 'Call upon arrival near Baluwatar Chowk',
-    date: '2026-11-20',
-    slot: 'Morning (09:00 – 12:00)',
-  },
-  gift: {
-    isGift: true,
-    recipientName: 'Eleanor Vance',
-    message: 'Warmest birthday wishes with fresh bakes from the hearth!',
-    hidePrices: true,
-  },
-  payment: {
-    method: 'upi',
-    provider: 'demo',
-    status: 'Paid',
-    transactionId: 'pay_demo_849201',
-  },
-  coupon: {
-    code: 'WELCOME100',
-    discountAmount: 100,
-  },
-  totals: {
-    subtotal: 2430,
-    deliveryFee: 0,
-    discount: 100,
-    tax: 117,
-    grandTotal: 2447,
-  },
-  orderStatus: 'Out for Delivery',
-  statusHistory: [
-    {
-      status: 'Placed',
-      timestamp: '2026-11-18T09:15:00.000Z',
-      note: 'Order received at Baker’s Den Atelier.',
-    },
-    {
-      status: 'Confirmed',
-      timestamp: '2026-11-18T09:16:00.000Z',
-      note: 'Payment verified and bakery slot reserved.',
-    },
-    {
-      status: 'Baking',
-      timestamp: '2026-11-20T06:00:00.000Z',
-      note: 'Heirloom sponge layered with fresh strawberry compote.',
-    },
-    {
-      status: 'Out for Delivery',
-      timestamp: '2026-11-20T09:10:00.000Z',
-      note: 'Dispatched via temperature-controlled chilled van.',
-    },
-  ],
+const TRACKING_CODE_PATTERN = /^BD[ABCDEFGHJKMNPQRSTUVWXYZ23456789]{6,8}$/
+
+// Stores strictly non-PII summary metadata in localStorage (never name, phone, address, or email)
+function sanitizeMinimalOrderEntry(entry) {
+  if (!entry || typeof entry !== 'object') return null
+  const rawCode = entry.trackingCode || entry.trackingId || ''
+  const normCode = String(rawCode).replace(/[\s-]+/g, '').toUpperCase().trim()
+  if (!TRACKING_CODE_PATTERN.test(normCode) || /^BD\d+$/.test(normCode)) {
+    return null
+  }
+  const formattedCode = `BD-${normCode.slice(2)}`
+  const total = Number(entry.grandTotal ?? entry.total ?? entry.totals?.grandTotal ?? 0)
+  return {
+    trackingCode: formattedCode,
+    createdAt: entry.createdAt || new Date().toISOString(),
+    statusSnapshot: String(entry.statusSnapshot || entry.orderStatus || 'Placed'),
+    grandTotal: Number.isFinite(total) ? total : 0,
+  }
+}
+
+function sanitizeMinimalOrdersList(list) {
+  if (!Array.isArray(list)) return []
+  const seen = new Set()
+  const out = []
+  for (const item of list) {
+    const clean = sanitizeMinimalOrderEntry(item)
+    if (clean && !seen.has(clean.trackingCode)) {
+      seen.add(clean.trackingCode)
+      out.push(clean)
+    }
+  }
+  return out.slice(0, 20)
 }
 
 export function ShopProvider({ children }) {
@@ -197,14 +142,19 @@ export function ShopProvider({ children }) {
 
   const [ordersHistory, setOrdersHistory] = useState(() => {
     try {
+      // Remove legacy recent-track-ids key from older builds
+      localStorage.removeItem('bakersden_recent_track_ids')
       const saved = localStorage.getItem('bakersden_orders')
       if (saved) {
         const parsed = JSON.parse(saved)
-        return Array.isArray(parsed) && parsed.length > 0 ? parsed : [SAMPLE_PAST_ORDER]
+        const sanitized = sanitizeMinimalOrdersList(parsed)
+        // Migrate existing full-PII entries immediately in storage
+        localStorage.setItem('bakersden_orders', JSON.stringify(sanitized))
+        return sanitized
       }
-      return [SAMPLE_PAST_ORDER]
+      return []
     } catch {
-      return [SAMPLE_PAST_ORDER]
+      return []
     }
   })
 
@@ -249,7 +199,10 @@ export function ShopProvider({ children }) {
 
   useEffect(() => {
     try {
-      localStorage.setItem('bakersden_orders', JSON.stringify(ordersHistory))
+      localStorage.setItem(
+        'bakersden_orders',
+        JSON.stringify(sanitizeMinimalOrdersList(ordersHistory))
+      )
     } catch {
       // ignore storage errors
     }
@@ -377,26 +330,39 @@ export function ShopProvider({ children }) {
     }
   }
 
-  const saveOrderToHistory = (orderObj) => {
-    if (!orderObj || !orderObj.orderId) return
+  const saveOrderToHistory = useCallback((orderObj) => {
+    const clean = sanitizeMinimalOrderEntry(orderObj)
+    if (!clean) return
     setOrdersHistory((prev) => {
-      const exists = prev.some((o) => o.orderId === orderObj.orderId)
-      if (exists) {
-        return prev.map((o) => (o.orderId === orderObj.orderId ? orderObj : o))
-      }
-      return [orderObj, ...prev]
+      const filtered = prev.filter((o) => o.trackingCode !== clean.trackingCode)
+      return [clean, ...filtered].slice(0, 20)
     })
-  }
+  }, [])
 
-  const getOrderById = (orderId) => {
-    const clean = String(orderId || '').trim().toUpperCase()
-    return ordersHistory.find((o) => o.orderId.toUpperCase() === clean) || null
-  }
+  const removeOrderFromDevice = useCallback((trackingCode) => {
+    const norm = String(trackingCode || '').replace(/[\s-]+/g, '').toUpperCase().trim()
+    const target = norm.startsWith('BD') ? `BD-${norm.slice(2)}` : norm
+    setOrdersHistory((prev) => prev.filter((o) => o.trackingCode !== target))
+  }, [])
 
-  const reorderItems = (orderObj) => {
-    if (!orderObj || !Array.isArray(orderObj.items)) return 0
+  const getOrderById = useCallback(
+    (trackingCode) => {
+      const norm = String(trackingCode || '').replace(/[\s-]+/g, '').toUpperCase().trim()
+      const target = norm.startsWith('BD') ? `BD-${norm.slice(2)}` : norm
+      return ordersHistory.find((o) => o.trackingCode === target) || null
+    },
+    [ordersHistory]
+  )
+
+  const reorderItems = (orderOrItems) => {
+    const items = Array.isArray(orderOrItems) ? orderOrItems : orderOrItems?.items
+    if (!Array.isArray(items) || items.length === 0) {
+      return { addedCount: 0, skippedNames: [] }
+    }
     let addedCount = 0
-    orderObj.items.forEach((lineItem) => {
+    const skippedNames = []
+
+    items.forEach((lineItem) => {
       const canonical = products.find((p) => p.id === lineItem.id)
       if (canonical && canonical.inStock) {
         addedCount += 1
@@ -429,18 +395,25 @@ export function ShopProvider({ children }) {
             },
           ]
         })
+      } else {
+        skippedNames.push(lineItem.name || 'Item')
       }
     })
-    if (addedCount > 0) {
+
+    if (addedCount > 0 && skippedNames.length > 0) {
       showToast(
-        `Re-added ${addedCount} ${addedCount === 1 ? 'item' : 'items'} from ${
-          orderObj.orderId
-        } to your bag!`
+        `Added ${addedCount} available item(s). Skipped unavailable/out-of-stock: ${skippedNames.join(', ')}`
       )
+    } else if (addedCount > 0) {
+      showToast(`Added ${addedCount} ${addedCount === 1 ? 'item' : 'items'} back to your bag!`)
     } else {
-      showToast('Items from that order are currently sold out.')
+      showToast(
+        skippedNames.length > 0
+          ? `Could not reorder—out of stock or unavailable: ${skippedNames.join(', ')}`
+          : 'Items from that order are currently sold out.'
+      )
     }
-    return addedCount
+    return { addedCount, skippedNames }
   }
 
   const toggleWishlist = (productId) => {
@@ -494,6 +467,7 @@ export function ShopProvider({ children }) {
     isWishlisted,
     ordersHistory,
     saveOrderToHistory,
+    removeOrderFromDevice,
     getOrderById,
     reorderItems,
     savedProfile,
