@@ -82,6 +82,12 @@ export default function Navbar({ customCartCount }) {
 
   const isPathActive = (path) => {
     if (path === '/') return location.pathname === '/'
+    if (path === '/track') {
+      return (
+        location.pathname.startsWith('/track') ||
+        location.pathname.startsWith('/track-order')
+      )
+    }
     return location.pathname.startsWith(path)
   }
 
@@ -352,7 +358,7 @@ export default function Navbar({ customCartCount }) {
             {/* 7. Contact */}
             <Link
               to="/contact"
-              className="px-3.5 py-2 rounded-full text-xs tracking-wide transition-all focus:outline-none focus-visible:ring-2 focus-visible:ring-[#8c5338]"
+              className="px-3.5 py-2 rounded-full text-xs tracking-wide transition-all whitespace-nowrap focus:outline-none focus-visible:ring-2 focus-visible:ring-[#8c5338]"
               style={{
                 backgroundColor: isPathActive('/contact') ? '#f4dfd2' : 'transparent',
                 color: isPathActive('/contact') ? 'var(--accent-brown)' : 'var(--text-secondary)',
@@ -364,6 +370,23 @@ export default function Navbar({ customCartCount }) {
               aria-current={isPathActive('/contact') ? 'page' : undefined}
             >
               Contact
+            </Link>
+
+            {/* 8. Track Order */}
+            <Link
+              to="/track"
+              className="px-3.5 py-2 rounded-full text-xs tracking-wide transition-all whitespace-nowrap inline-flex items-center gap-1 focus:outline-none focus-visible:ring-2 focus-visible:ring-[#8c5338]"
+              style={{
+                backgroundColor: isPathActive('/track') ? '#f4dfd2' : 'var(--bg-pill)',
+                color: 'var(--accent-brown)',
+                fontWeight: 700,
+                border: isPathActive('/track')
+                  ? '1.5px solid var(--accent-brown)'
+                  : '1.5px solid var(--border-selected)',
+              }}
+              aria-current={isPathActive('/track') ? 'page' : undefined}
+            >
+              Track Order
             </Link>
           </nav>
 
@@ -753,6 +776,21 @@ export default function Navbar({ customCartCount }) {
                   }}
                 >
                   Contact
+                </Link>
+
+                <Link
+                  to="/track"
+                  onClick={() => setMobileMenuOpen(false)}
+                  aria-current={isPathActive('/track') ? 'page' : undefined}
+                  className="flex items-center justify-between px-3.5 py-2.5 rounded-xl text-sm font-bold min-h-[44px]"
+                  style={{
+                    backgroundColor: isPathActive('/track') ? '#f4dfd2' : 'var(--bg-pill)',
+                    color: 'var(--accent-brown)',
+                    border: '1px solid var(--border-selected)',
+                  }}
+                >
+                  <span>Track Order</span>
+                  <span aria-hidden="true">&rarr;</span>
                 </Link>
               </nav>
             </div>

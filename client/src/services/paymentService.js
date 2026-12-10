@@ -176,10 +176,10 @@ const codAdapter = {
 
 // Adapter 2: Razorpay Online Payment (UPI / Card via Razorpay Gateway Checkout)
 const razorpayAdapter = {
-  async createPayment({ orderId, method }) {
+  async createPayment({ trackingCode, orderId, method }) {
     const res = await axios.post(
       `${getApiBase()}/payments/create`,
-      { orderId, method },
+      { trackingCode: trackingCode || orderId, orderId, method },
       { timeout: 10000 }
     )
     return res.data
@@ -211,7 +211,7 @@ const razorpayAdapter = {
         amount: session.amount,
         currency: session.currency || 'INR',
         name: "Baker's Den Atelier",
-        description: `Order ${order.orderId}`,
+        description: `Order ${order.trackingCode || order.orderId}`,
         order_id: session.gatewayOrderId,
         prefill: {
           name: order.customer.name,
@@ -222,6 +222,7 @@ const razorpayAdapter = {
         handler: async (response) => {
           try {
             const verified = await razorpayAdapter.verifyPayment({
+              trackingCode: order.trackingCode,
               orderId: order.orderId,
               provider: 'razorpay',
               razorpay_order_id: response.razorpay_order_id,
@@ -357,9 +358,9 @@ export const paymentService = {
     return res.data
   },
 
-  async createPayment({ orderId, order, method }) {
+  async createPayment({ trackingCode, orderId, order, method }) {
     const adapter = this.getAdapter(method)
-    return adapter.createPayment({ orderId, order, method })
+    return adapter.createPayment({ trackingCode, orderId, order, method })
   },
 
   async verifyPayment({ method, ...payload }) {
@@ -369,7 +370,12 @@ export const paymentService = {
 
   async processOnlinePayment({ order, method, onOpenDemoModal }) {
     const adapter = this.getAdapter(method)
-    const session = await adapter.createPayment({ orderId: order.orderId, order, method })
+    const session = await adapter.createPayment({
+      trackingCode: order.trackingCode,
+      orderId: order.orderId,
+      order,
+      method,
+    })
     return adapter.openCheckoutModal({ session, order, onOpenDemoModal })
   },
 }

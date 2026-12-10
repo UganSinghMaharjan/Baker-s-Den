@@ -348,8 +348,108 @@
   ],
   "orders": [
     {
+      "orderId": "BD-20260022",
+      "trackingId": "BD-TMT7D3",
+      "idempotencyKey": "idem-1796897360113-1nb4jw",
+      "items": [
+        {
+          "id": "prod-5",
+          "name": "Cultured Butter Artisan Croissant",
+          "category": "Pastries",
+          "weight": "95g (Single)",
+          "image": "/products/classic-butter-croissant.jpg",
+          "price": 240,
+          "quantity": 1,
+          "lineTotal": 240
+        },
+        {
+          "id": "prod-7",
+          "name": "Fleur de Sel Dark Chocolate Chunk Cookies",
+          "category": "Cookies",
+          "weight": "360g (Box of 6)",
+          "image": "/products/sea-salt-choco-cookie.jpg",
+          "price": 580,
+          "quantity": 1,
+          "lineTotal": 580
+        }
+      ],
+      "customer": {
+        "name": "Nikita Singh Maharjan",
+        "phone": "9803389704",
+        "email": "nikitamaharjan9@gmail.com"
+      },
+      "delivery": {
+        "method": "delivery",
+        "addressLine1": "patan dhoka",
+        "addressLine2": "",
+        "city": "Mumbai",
+        "area": "Pedder Road",
+        "postalCode": "400026",
+        "notes": "",
+        "date": "2026-12-11",
+        "slot": "Morning (09:00 – 12:00)"
+      },
+      "gift": {
+        "isGift": false,
+        "recipientName": "",
+        "message": "",
+        "hidePrices": false
+      },
+      "payment": {
+        "method": "cod",
+        "provider": "cod",
+        "status": "Pay at Handover",
+        "gatewayOrderId": "",
+        "transactionId": "COD-BD-TMT7D3"
+      },
+      "couponCode": "",
+      "discountAmount": 0,
+      "coupon": {
+        "code": "",
+        "discountAmount": 0
+      },
+      "totals": {
+        "subtotal": 820,
+        "deliveryFee": 120,
+        "discount": 0,
+        "tax": 41,
+        "grandTotal": 981
+      },
+      "estimatedReadyAt": null,
+      "orderStatus": "Delivered",
+      "statusHistory": [
+        {
+          "status": "Placed",
+          "changedBy": "customer",
+          "changedAt": "2026-12-10T10:11:30.599Z"
+        },
+        {
+          "status": "Confirmed",
+          "changedBy": "system",
+          "changedAt": "2026-12-10T10:11:30.599Z"
+        },
+        {
+          "status": "Baking",
+          "changedBy": "bakersden@gmail.com",
+          "changedAt": "2026-12-10T10:12:49.381Z"
+        },
+        {
+          "status": "Out for Delivery",
+          "changedBy": "bakersden@gmail.com",
+          "changedAt": "2026-12-10T10:13:07.707Z"
+        },
+        {
+          "status": "Delivered",
+          "changedBy": "bakersden@gmail.com",
+          "changedAt": "2026-12-10T10:13:16.578Z"
+        }
+      ],
+      "createdAt": "2026-12-10T10:11:30.599Z",
+      "updatedAt": "2026-12-10T10:13:16.578Z"
+    },
+    {
       "orderId": "BD-20260021",
-      "trackingId": "TRK-89PB75",
+      "trackingId": "BD-8QDRDE",
       "idempotencyKey": "idem-1796893280946-cveyoh",
       "items": [
         {
@@ -415,24 +515,36 @@
         "tax": 85,
         "grandTotal": 1786
       },
-      "orderStatus": "Confirmed",
+      "orderStatus": "Delivered",
       "statusHistory": [
         {
           "status": "Placed",
-          "timestamp": "2026-12-10T09:01:59.829Z",
-          "note": "Order received at Baker’s Den Atelier."
+          "changedBy": "customer",
+          "changedAt": "2026-12-10T09:01:59.829Z"
         },
         {
           "status": "Confirmed",
-          "timestamp": "2026-12-10T09:01:59.829Z",
-          "note": "Confirmed for Cash on Delivery / Pay at Pickup."
+          "changedBy": "staff",
+          "changedAt": "2026-12-10T09:01:59.829Z"
+        },
+        {
+          "status": "Cancelled",
+          "changedBy": "bakersden@gmail.com",
+          "changedAt": "2026-12-10T10:12:40.690Z"
+        },
+        {
+          "status": "Delivered",
+          "changedBy": "bakersden@gmail.com",
+          "changedAt": "2026-12-10T10:12:42.288Z"
         }
       ],
-      "createdAt": "2026-12-10T09:01:59.829Z"
+      "createdAt": "2026-12-10T09:01:59.829Z",
+      "legacyTrackingId": "TRK-89PB75",
+      "updatedAt": "2026-12-10T10:12:42.288Z"
     },
     {
       "orderId": "BD-20260020",
-      "trackingId": "TRK-TM6PRM",
+      "trackingId": "BD-NSC58V",
       "idempotencyKey": "idem-1796892558533-vc7ren",
       "items": [
         {
@@ -502,25 +614,26 @@
       "statusHistory": [
         {
           "status": "Placed",
-          "timestamp": "2026-12-10T08:50:29.661Z",
-          "note": "Order received at Baker’s Den Atelier."
+          "changedBy": "customer",
+          "changedAt": "2026-12-10T08:50:29.661Z"
         },
         {
           "status": "Confirmed",
-          "timestamp": "2026-12-10T08:50:29.661Z",
-          "note": "Confirmed for Cash on Delivery / Pay at Pickup."
+          "changedBy": "staff",
+          "changedAt": "2026-12-10T08:50:29.661Z"
         },
         {
           "status": "Delivered",
-          "timestamp": "2026-12-10T09:00:34.072Z",
-          "note": "Status updated to \"Delivered\" by Baker's Den staff."
+          "changedBy": "staff",
+          "changedAt": "2026-12-10T09:00:34.072Z"
         }
       ],
-      "createdAt": "2026-12-10T08:50:29.661Z"
+      "createdAt": "2026-12-10T08:50:29.661Z",
+      "legacyTrackingId": "TRK-TM6PRM"
     },
     {
       "orderId": "BD-20260019",
-      "trackingId": "TRK-T8DMA9",
+      "trackingId": "BD-2TQFPD",
       "idempotencyKey": "idem-1796892263865-e1d6a1",
       "items": [
         {
@@ -580,26 +693,27 @@
       "statusHistory": [
         {
           "status": "Placed",
-          "timestamp": "2026-12-10T08:44:40.400Z",
-          "note": "Order received at Baker’s Den Atelier."
+          "changedBy": "customer",
+          "changedAt": "2026-12-10T08:44:40.400Z"
         },
         {
           "status": "Confirmed",
-          "timestamp": "2026-12-10T08:44:40.400Z",
-          "note": "Confirmed for Cash on Delivery / Pay at Pickup."
+          "changedBy": "staff",
+          "changedAt": "2026-12-10T08:44:40.400Z"
         },
         {
           "status": "Baking",
-          "timestamp": "2026-12-10T08:46:29.220Z",
-          "note": "Status updated to \"Baking\" by Baker's Den staff."
+          "changedBy": "staff",
+          "changedAt": "2026-12-10T08:46:29.220Z"
         },
         {
           "status": "Delivered",
-          "timestamp": "2026-12-10T08:49:09.317Z",
-          "note": "Status updated to \"Delivered\" by Baker's Den staff."
+          "changedBy": "staff",
+          "changedAt": "2026-12-10T08:49:09.317Z"
         }
       ],
-      "createdAt": "2026-12-10T08:44:40.400Z"
+      "createdAt": "2026-12-10T08:44:40.400Z",
+      "legacyTrackingId": "TRK-T8DMA9"
     },
     {
       "orderId": "BD-20260018",
@@ -672,37 +786,38 @@
       "statusHistory": [
         {
           "status": "Placed",
-          "timestamp": "2026-12-10T08:16:02.605Z",
-          "note": "Order received at Baker’s Den Atelier."
+          "changedBy": "customer",
+          "changedAt": "2026-12-10T08:16:02.605Z"
         },
         {
           "status": "Confirmed",
-          "timestamp": "2026-12-10T08:16:02.605Z",
-          "note": "Confirmed for Cash on Delivery / Pay at Pickup."
+          "changedBy": "staff",
+          "changedAt": "2026-12-10T08:16:02.605Z"
         },
         {
           "status": "Cancelled",
-          "timestamp": "2026-12-10T08:21:03.249Z",
-          "note": "Status updated to \"Cancelled\" by Baker's Den staff."
+          "changedBy": "staff",
+          "changedAt": "2026-12-10T08:21:03.249Z"
         },
         {
           "status": "Confirmed",
-          "timestamp": "2026-12-10T08:21:07.545Z",
-          "note": "Status updated to \"Confirmed\" by Baker's Den staff."
+          "changedBy": "staff",
+          "changedAt": "2026-12-10T08:21:07.545Z"
         },
         {
           "status": "Out for Delivery",
-          "timestamp": "2026-12-10T08:24:14.770Z",
-          "note": "Status updated to \"Out for Delivery\" by Baker's Den staff."
+          "changedBy": "staff",
+          "changedAt": "2026-12-10T08:24:14.770Z"
         },
         {
           "status": "Delivered",
-          "timestamp": "2026-12-10T08:24:26.887Z",
-          "note": "Status updated to \"Delivered\" by Baker's Den staff."
+          "changedBy": "staff",
+          "changedAt": "2026-12-10T08:24:26.887Z"
         }
       ],
       "createdAt": "2026-12-10T08:16:02.605Z",
-      "trackingId": "TRK-Q47PW2"
+      "trackingId": "BD-5MZQE7",
+      "legacyTrackingId": "TRK-Q47PW2"
     },
     {
       "orderId": "BD-20260017",
@@ -785,22 +900,23 @@
       "statusHistory": [
         {
           "status": "Placed",
-          "timestamp": "2026-12-10T08:08:28.151Z",
-          "note": "Order received at Baker’s Den Atelier."
+          "changedBy": "customer",
+          "changedAt": "2026-12-10T08:08:28.151Z"
         },
         {
           "status": "Confirmed",
-          "timestamp": "2026-12-10T08:08:28.151Z",
-          "note": "Confirmed for Cash on Delivery / Pay at Pickup."
+          "changedBy": "staff",
+          "changedAt": "2026-12-10T08:08:28.151Z"
         },
         {
           "status": "Delivered",
-          "timestamp": "2026-12-10T08:24:52.165Z",
-          "note": "Status updated to \"Delivered\" by Baker's Den staff."
+          "changedBy": "staff",
+          "changedAt": "2026-12-10T08:24:52.165Z"
         }
       ],
       "createdAt": "2026-12-10T08:08:28.151Z",
-      "trackingId": "TRK-MB2XZB"
+      "trackingId": "BD-WEXGBM",
+      "legacyTrackingId": "TRK-MB2XZB"
     },
     {
       "orderId": "BD-20260016",
@@ -871,22 +987,23 @@
       "statusHistory": [
         {
           "status": "Placed",
-          "timestamp": "2026-11-25T07:45:14.387Z",
-          "note": "Order received at Baker’s Den Atelier."
+          "changedBy": "customer",
+          "changedAt": "2026-11-25T07:45:14.387Z"
         },
         {
           "status": "Confirmed",
-          "timestamp": "2026-11-25T07:45:14.387Z",
-          "note": "Confirmed for Cash on Delivery / Pay at Pickup."
+          "changedBy": "staff",
+          "changedAt": "2026-11-25T07:45:14.387Z"
         },
         {
           "status": "Delivered",
-          "timestamp": "2026-12-10T08:24:50.849Z",
-          "note": "Status updated to \"Delivered\" by Baker's Den staff."
+          "changedBy": "staff",
+          "changedAt": "2026-12-10T08:24:50.849Z"
         }
       ],
       "createdAt": "2026-11-25T07:45:14.388Z",
-      "trackingId": "TRK-4EDD9V"
+      "trackingId": "BD-VAQANE",
+      "legacyTrackingId": "TRK-4EDD9V"
     },
     {
       "orderId": "BD-20260008",
@@ -956,31 +1073,32 @@
       "statusHistory": [
         {
           "status": "Placed",
-          "timestamp": "2026-11-25T05:11:39.757Z",
-          "note": "Order received at Baker’s Den Atelier."
+          "changedBy": "customer",
+          "changedAt": "2026-11-25T05:11:39.757Z"
         },
         {
           "status": "Confirmed",
-          "timestamp": "2026-11-25T05:16:39.757Z",
-          "note": "Payment verified and bakery slot reserved."
+          "changedBy": "staff",
+          "changedAt": "2026-11-25T05:16:39.757Z"
         },
         {
           "status": "Baking",
-          "timestamp": "2026-11-25T06:11:39.757Z",
-          "note": "Heirloom sponge layered with fresh strawberry compote."
+          "changedBy": "staff",
+          "changedAt": "2026-11-25T06:11:39.757Z"
         },
         {
           "status": "Out for Delivery",
-          "timestamp": "2026-11-25T07:21:14.934Z",
-          "note": "Status updated to \"Out for Delivery\" by Baker's Den staff."
+          "changedBy": "staff",
+          "changedAt": "2026-11-25T07:21:14.934Z"
         },
         {
           "status": "Delivered",
-          "timestamp": "2026-12-10T08:24:49.557Z",
-          "note": "Status updated to \"Delivered\" by Baker's Den staff."
+          "changedBy": "staff",
+          "changedAt": "2026-12-10T08:24:49.557Z"
         }
       ],
-      "trackingId": "TRK-33R65Q"
+      "trackingId": "BD-UVYN9D",
+      "legacyTrackingId": "TRK-33R65Q"
     },
     {
       "orderId": "BD-20260011",
@@ -1040,21 +1158,22 @@
       "statusHistory": [
         {
           "status": "Placed",
-          "timestamp": "2026-11-25T06:11:39.757Z",
-          "note": "Order received at Baker’s Den Atelier."
+          "changedBy": "customer",
+          "changedAt": "2026-11-25T06:11:39.757Z"
         },
         {
           "status": "Confirmed",
-          "timestamp": "2026-11-25T06:13:19.757Z",
-          "note": "Confirmed for Studio Pickup."
+          "changedBy": "staff",
+          "changedAt": "2026-11-25T06:13:19.757Z"
         },
         {
           "status": "Delivered",
-          "timestamp": "2026-12-10T08:24:48.176Z",
-          "note": "Status updated to \"Delivered\" by Baker's Den staff."
+          "changedBy": "staff",
+          "changedAt": "2026-12-10T08:24:48.176Z"
         }
       ],
-      "trackingId": "TRK-ZAB55R"
+      "trackingId": "BD-7K8VCF",
+      "legacyTrackingId": "TRK-ZAB55R"
     }
   ],
   "customOrders": [
@@ -1183,9 +1302,10 @@
       "customerKey": "p:9801234562|e:plara.m@designersguild.com",
       "normalizedPhone": "9801234562",
       "normalizedEmail": "plara.m@designersguild.com",
-      "status": "confirmed",
+      "status": "released",
       "createdAt": "2026-12-10T09:01:59.827Z",
-      "updatedAt": "2026-12-10T09:01:59.827Z"
+      "updatedAt": "2026-12-10T10:12:40.690Z",
+      "releaseReason": "Order cancelled by staff"
     },
     {
       "id": "red-1796892629661-065c00",
@@ -1233,6 +1353,7 @@
       "updatedAt": "2026-12-10T08:08:28.149Z"
     }
   ],
+  "trackingLockouts": {},
   "shopFreshConfig": {
     "navBadgeText": "Fresh",
     "showNavBadge": true,
@@ -1249,5 +1370,5 @@
     "bottomBannerSubtitle": "Design your celebration centerpiece from scratch—choose round, heart Lambeth, or banquet rectangle silhouettes, heirloom sponges, botanical compotes, and hand-piped inscriptions.",
     "bottomBannerCtaText": "Build Your Custom Cake"
   },
-  "orderSequence": 20260021
+  "orderSequence": 20260022
 }
