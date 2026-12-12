@@ -402,12 +402,7 @@
         "gatewayOrderId": "",
         "transactionId": "COD-BD-TMT7D3"
       },
-      "couponCode": "",
       "discountAmount": 0,
-      "coupon": {
-        "code": "",
-        "discountAmount": 0
-      },
       "totals": {
         "subtotal": 820,
         "deliveryFee": 120,
@@ -502,12 +497,7 @@
         "gatewayOrderId": "",
         "transactionId": "COD-BD-20260021"
       },
-      "couponCode": "BAKE-3W8X",
       "discountAmount": 189,
-      "coupon": {
-        "code": "BAKE-3W8X",
-        "discountAmount": 189
-      },
       "totals": {
         "subtotal": 1890,
         "deliveryFee": 0,
@@ -597,12 +587,7 @@
         "gatewayOrderId": "",
         "transactionId": "COD-BD-20260020"
       },
-      "couponCode": "BAKE-3W8X",
       "discountAmount": 189,
-      "coupon": {
-        "code": "BAKE-3W8X",
-        "discountAmount": 189
-      },
       "totals": {
         "subtotal": 1890,
         "deliveryFee": 0,
@@ -676,12 +661,7 @@
         "gatewayOrderId": "",
         "transactionId": "COD-BD-20260019"
       },
-      "couponCode": "BAKE-3W8X",
       "discountAmount": 165,
-      "coupon": {
-        "code": "BAKE-3W8X",
-        "discountAmount": 165
-      },
       "totals": {
         "subtotal": 1650,
         "deliveryFee": 0,
@@ -769,12 +749,7 @@
         "gatewayOrderId": "",
         "transactionId": "COD-BD-20260018"
       },
-      "couponCode": "BAKE-3W8X",
       "discountAmount": 189,
-      "coupon": {
-        "code": "BAKE-3W8X",
-        "discountAmount": 189
-      },
       "totals": {
         "subtotal": 1890,
         "deliveryFee": 0,
@@ -883,12 +858,7 @@
         "gatewayOrderId": "",
         "transactionId": "COD-BD-20260017"
       },
-      "couponCode": "BAKE-3W8X",
       "discountAmount": 436,
-      "coupon": {
-        "code": "BAKE-3W8X",
-        "discountAmount": 436
-      },
       "totals": {
         "subtotal": 4360,
         "deliveryFee": 0,
@@ -972,10 +942,6 @@
         "gatewayOrderId": "",
         "transactionId": "COD-BD-20260016"
       },
-      "coupon": {
-        "code": "",
-        "discountAmount": 0
-      },
       "totals": {
         "subtotal": 2230,
         "deliveryFee": 0,
@@ -1058,10 +1024,6 @@
         "status": "Paid",
         "transactionId": "pay_demo_849201"
       },
-      "coupon": {
-        "code": "WELCOME100",
-        "discountAmount": 100
-      },
       "totals": {
         "subtotal": 2430,
         "deliveryFee": 0,
@@ -1142,10 +1104,6 @@
         "provider": "cod",
         "status": "Paid",
         "transactionId": "COD-BD-20260011"
-      },
-      "coupon": {
-        "code": "",
-        "discountAmount": 0
       },
       "totals": {
         "subtotal": 1650,
@@ -1279,89 +1237,6 @@
       "message": "Do you reserve country sourdough boules for 11:00 AM Saturday pickup if paid in advance?",
       "isRead": false,
       "createdAt": "2026-11-24T07:11:39.757Z"
-    }
-  ],
-  "coupons": [
-    {
-      "id": "cpn-2026-12-12-899efb",
-      "code": "BAKE-QMWP",
-      "date": "2026-12-12",
-      "discountType": "percent",
-      "discountValue": 10,
-      "maxDiscount": null,
-      "usageLimit": 3,
-      "createdAt": "2026-12-12T15:39:20.781Z",
-      "expiresAt": "2026-12-12T18:14:59.999Z"
-    },
-    {
-      "id": "cpn-2026-12-10-b83c6a",
-      "code": "BAKE-3W8X",
-      "date": "2026-12-10",
-      "discountType": "percent",
-      "discountValue": 10,
-      "maxDiscount": null,
-      "usageLimit": 4,
-      "createdAt": "2026-12-10T08:05:10.323Z",
-      "expiresAt": "2026-12-10T18:14:59.999Z"
-    }
-  ],
-  "couponRedemptions": [
-    {
-      "id": "red-1796893319827-e9b4d8",
-      "couponId": "cpn-2026-12-10-b83c6a",
-      "orderId": "BD-20260021",
-      "customerKey": "p:9801234562|e:plara.m@designersguild.com",
-      "normalizedPhone": "9801234562",
-      "normalizedEmail": "plara.m@designersguild.com",
-      "status": "released",
-      "createdAt": "2026-12-10T09:01:59.827Z",
-      "updatedAt": "2026-12-10T10:12:40.690Z",
-      "releaseReason": "Order cancelled by staff"
-    },
-    {
-      "id": "red-1796892629661-065c00",
-      "couponId": "cpn-2026-12-10-b83c6a",
-      "orderId": "BD-20260020",
-      "customerKey": "p:9803389704|e:nikitamaharjan9@gmail.com",
-      "normalizedPhone": "9803389704",
-      "normalizedEmail": "nikitamaharjan9@gmail.com",
-      "status": "confirmed",
-      "createdAt": "2026-12-10T08:50:29.661Z",
-      "updatedAt": "2026-12-10T08:50:29.661Z"
-    },
-    {
-      "id": "red-1796892280397-b4be04",
-      "couponId": "cpn-2026-12-10-b83c6a",
-      "orderId": "BD-20260019",
-      "customerKey": "p:9803389703|e:uganmaharjan9@gmail.com",
-      "normalizedPhone": "9803389703",
-      "normalizedEmail": "uganmaharjan9@gmail.com",
-      "status": "confirmed",
-      "createdAt": "2026-12-10T08:44:40.398Z",
-      "updatedAt": "2026-12-10T08:44:40.398Z"
-    },
-    {
-      "id": "red-1796890562588-9bfd64",
-      "couponId": "cpn-2026-12-10-b83c6a",
-      "orderId": "BD-20260018",
-      "customerKey": "p:9803389703|e:uganmaharjan9@gmail.com",
-      "normalizedPhone": "9803389703",
-      "normalizedEmail": "uganmaharjan9@gmail.com",
-      "status": "released",
-      "createdAt": "2026-12-10T08:16:02.589Z",
-      "updatedAt": "2026-12-10T08:21:03.249Z",
-      "releaseReason": "Order cancelled by staff"
-    },
-    {
-      "id": "red-1796890108149-1aa35a",
-      "couponId": "cpn-2026-12-10-b83c6a",
-      "orderId": "BD-20260017",
-      "customerKey": "p:9820444190|e:clara.m@designersguild.com",
-      "normalizedPhone": "9820444190",
-      "normalizedEmail": "clara.m@designersguild.com",
-      "status": "confirmed",
-      "createdAt": "2026-12-10T08:08:28.149Z",
-      "updatedAt": "2026-12-10T08:08:28.149Z"
     }
   ],
   "trackingLockouts": {},

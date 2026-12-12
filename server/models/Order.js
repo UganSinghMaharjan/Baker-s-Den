@@ -53,12 +53,7 @@ const orderSchema = new mongoose.Schema(
       gatewayOrderId: { type: String, default: '' },
       transactionId: { type: String, default: '' },
     },
-    couponCode: { type: String, default: '' },
     discountAmount: { type: Number, default: 0 },
-    coupon: {
-      code: { type: String, default: '' },
-      discountAmount: { type: Number, default: 0 },
-    },
     totals: {
       subtotal: { type: Number, required: true },
       deliveryFee: { type: Number, required: true },

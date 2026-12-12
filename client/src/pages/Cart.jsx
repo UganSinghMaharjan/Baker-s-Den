@@ -326,7 +326,7 @@ export default function Cart() {
               </Link>
 
               <p className="text-[11px] text-center" style={{ color: 'var(--text-muted)' }}>
-                Coupons, gift notes &amp; store pickup options available at checkout.
+                Gift notes &amp; store pickup options available at checkout.
               </p>
             </aside>
           </div>

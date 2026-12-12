@@ -7,7 +7,7 @@ import {
   timingSafePhoneLast4Match,
 } from '../data/store.js';
 import { TRACKING_CONFIG } from '../config/trackingConfig.js';
-import { couponRateLimiter, trackAndInvoiceRateLimiter } from '../middleware/auth.js';
+import { trackAndInvoiceRateLimiter } from '../middleware/auth.js';
 import { generateOrderInvoicePdf } from '../services/invoiceService.js';
 import {
   FREE_DELIVERY_THRESHOLD,
@@ -15,7 +15,6 @@ import {
   TAX_RATE,
   calculateShopOrderPricing,
   calculateCustomCakePricing,
-  validateServerCoupon,
 } from '../services/pricingService.js';
 
 const router = express.Router();
@@ -69,9 +68,7 @@ function toCheckoutReceiptOrder(order) {
       gatewayOrderId: order.payment?.gatewayOrderId || '',
       transactionId: order.payment?.transactionId || '',
     },
-    couponCode: order.couponCode || '',
     discountAmount: Number(order.discountAmount || 0),
-    coupon: order.coupon || { code: '', discountAmount: 0 },
     totals: order.totals,
     orderStatus: order.orderStatus || 'Placed',
     statusHistory: (order.statusHistory || [])
@@ -137,10 +134,7 @@ function toPublicTrackOrder(order) {
       lineTotal: Number(i.lineTotal || i.price * i.quantity) || 0,
       image: i.image || '',
     })),
-    couponCode: order.couponCode || order.coupon?.code || '',
-    discountAmount: Number(
-      order.discountAmount ?? order.coupon?.discountAmount ?? order.totals?.discount ?? 0
-    ),
+    discountAmount: Number(order.discountAmount ?? order.totals?.discount ?? 0),
     totals: {
       subtotal: Number(order.totals?.subtotal || 0),
       deliveryFee: Number(order.totals?.deliveryFee || 0),
@@ -172,63 +166,17 @@ router.get('/shop-fresh', (_req, res) => {
   return res.json({ config: store.getShopFreshConfig() });
 });
 
-// POST /api/coupons/validate (Rate-limited, server-side coupon verification; never leaks active daily codes)
-router.post('/coupons/validate', couponRateLimiter, (req, res) => {
-  const { couponCode, items, deliveryMethod, customer, subtotal } = req.body || {};
-
-  if (Array.isArray(items) && items.length > 0) {
-    const pricing = calculateShopOrderPricing(items, deliveryMethod || 'delivery', couponCode, {
-      customer: customer || {},
-    });
-    const couponCheck = validateServerCoupon(couponCode, pricing.totals.subtotal, {
-      customer: customer || {},
-    });
-    return res.status(couponCheck.valid ? 200 : 400).json({
-      valid: couponCheck.valid,
-      code: couponCheck.code,
-      discount: couponCheck.discount,
-      description: couponCheck.description || '',
-      error: couponCheck.error,
-      subtotal: pricing.totals.subtotal,
-      totals: pricing.totals,
-    });
-  }
-
-  const numericSubtotal = Math.max(0, Number(subtotal) || 0);
-  const couponCheck = validateServerCoupon(couponCode, numericSubtotal, {
-    customer: customer || {},
-  });
-  return res.status(couponCheck.valid ? 200 : 400).json({
-    valid: couponCheck.valid,
-    code: couponCheck.code,
-    discount: couponCheck.discount,
-    description: couponCheck.description || '',
-    error: couponCheck.error,
-    subtotal: numericSubtotal,
-  });
-});
-
 // POST /api/orders/quote (Authoritative server pricing calculation for cart & checkout summary)
 router.post('/orders/quote', (req, res) => {
-  const { items, deliveryMethod, couponCode, customer } = req.body || {};
+  const { items, deliveryMethod } = req.body || {};
   const pricing = calculateShopOrderPricing(
     Array.isArray(items) ? items : [],
-    deliveryMethod || 'delivery',
-    couponCode || '',
-    { customer: customer || {} }
+    deliveryMethod || 'delivery'
   );
 
   return res.json({
     lineItems: pricing.verifiedItems,
     outOfStockItems: pricing.outOfStockItems,
-    appliedCoupon: pricing.appliedCoupon
-      ? {
-          code: pricing.appliedCoupon.code,
-          discount: pricing.appliedCoupon.discount,
-          description: pricing.appliedCoupon.description,
-        }
-      : null,
-    couponError: pricing.couponError,
     totals: pricing.totals,
   });
 });
@@ -269,7 +217,7 @@ router.post('/contact', async (req, res) => {
   }
 });
 
-// POST /api/orders/checkout (Serialized lock to prevent concurrent coupon last-slot race conditions)
+// POST /api/orders/checkout (Serialized lock to prevent concurrent stock race conditions)
 router.post('/orders/checkout', async (req, res) => {
   try {
     const {
@@ -279,7 +227,6 @@ router.post('/orders/checkout', async (req, res) => {
       delivery,
       gift,
       paymentMethod,
-      couponCode,
     } = req.body || {};
 
     return await withStoreLock(async () => {
@@ -350,8 +297,8 @@ router.post('/orders/checkout', async (req, res) => {
         });
       }
 
-      const { outOfStockItems, verifiedItems, appliedCoupon, couponError, totals } =
-        calculateShopOrderPricing(items, delivery.method, couponCode, { customer });
+      const { outOfStockItems, verifiedItems, totals } =
+        calculateShopOrderPricing(items, delivery.method);
 
       if (outOfStockItems.length > 0) {
         return res.status(409).json({
@@ -360,13 +307,6 @@ router.post('/orders/checkout', async (req, res) => {
             .map((i) => i.name)
             .join(', ')}`,
           outOfStockItems,
-        });
-      }
-
-      if (couponError) {
-        return res.status(400).json({
-          code: 'INVALID_COUPON',
-          message: couponError,
         });
       }
 
@@ -412,12 +352,7 @@ router.post('/orders/checkout', async (req, res) => {
           gatewayOrderId: '',
           transactionId: isCod ? `COD-${trackingId}` : '',
         },
-        couponCode: appliedCoupon?.code || '',
         discountAmount: totals.discount,
-        coupon: {
-          code: appliedCoupon?.code || '',
-          discountAmount: totals.discount,
-        },
         totals,
         estimatedReadyAt: null,
         orderStatus: isCod ? 'Confirmed' : 'Placed',
@@ -446,8 +381,6 @@ router.post('/orders/checkout', async (req, res) => {
 
       const commit = store.commitCheckoutOrder({
         newOrder,
-        dailyCoupon: appliedCoupon,
-        isCod,
       });
 
       if (!commit.ok) {
@@ -484,14 +417,11 @@ router.post('/payments/create', async (req, res) => {
           .json({ message: 'Order not found for payment initialization.' });
       }
 
-      // Re-verify live product prices, stock, and coupon validity (including timed-out daily reservations)
+      // Re-verify live product prices and stock
       if (order.payment?.status !== 'Paid') {
-        const appliedCode = order.couponCode || order.coupon?.code || '';
         const verified = calculateShopOrderPricing(
           order.items,
-          order.delivery?.method || 'delivery',
-          appliedCode,
-          { customer: order.customer, excludeOrderId: order.orderId }
+          order.delivery?.method || 'delivery'
         );
         if (verified.outOfStockItems.length > 0) {
           return res.status(409).json({
@@ -501,35 +431,9 @@ router.post('/payments/create', async (req, res) => {
               .join(', ')}`,
           });
         }
-        if (verified.couponError) {
-          store.releaseCouponRedemptionForOrder(order.orderId, verified.couponError);
-          return res.status(400).json({
-            code: 'COUPON_UNAVAILABLE',
-            message: verified.couponError,
-          });
-        }
-        if (verified.appliedCoupon?.isDailyCoupon && verified.appliedCoupon.couponId) {
-          const reserveCheck = store.reserveDailyCouponSlot({
-            couponId: verified.appliedCoupon.couponId,
-            orderId: order.orderId,
-            customer: order.customer,
-            status: 'reserved',
-          });
-          if (!reserveCheck.ok) {
-            return res.status(400).json({
-              code: 'COUPON_UNAVAILABLE',
-              message: reserveCheck.error,
-            });
-          }
-        }
         order.items = verified.verifiedItems;
         order.totals = verified.totals;
-        order.couponCode = verified.appliedCoupon?.code || '';
         order.discountAmount = verified.totals.discount;
-        order.coupon = {
-          code: verified.appliedCoupon?.code || '',
-          discountAmount: verified.totals.discount,
-        };
         await saveOrderRecord(order);
       }
 

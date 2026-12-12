@@ -794,9 +794,7 @@ export default function TrackOrder() {
                       className="flex justify-between font-bold"
                       style={{ color: 'var(--success-color)' }}
                     >
-                      <span>
-                        Discount{trackedOrder.couponCode ? ` (${trackedOrder.couponCode})` : ''}
-                      </span>
+                      <span>Discount</span>
                       <span>
                         &minus;₹
                         {Number(

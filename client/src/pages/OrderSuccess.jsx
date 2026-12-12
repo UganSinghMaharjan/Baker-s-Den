@@ -37,10 +37,7 @@ function buildMobileInvoiceHtml(order, trackingCode) {
           order.delivery?.area ? `, ${order.delivery.area}` : ''
         }, ${order.delivery?.city || 'Kathmandu'} ${order.delivery?.postalCode || ''}`
 
-  const couponCode = order.couponCode || order.coupon?.code || ''
-  const discountAmt = Number(
-    order.discountAmount || order.coupon?.discountAmount || order.totals?.discount || 0
-  )
+  const discountAmt = Number(order.discountAmount || order.totals?.discount || 0)
 
   const itemsHtml = (order.items || [])
     .map(
@@ -110,7 +107,7 @@ function buildMobileInvoiceHtml(order, trackingCode) {
     <div style="padding-top:8px;border-top:1px solid #f0dfd6;">
       <div class="row"><span>Subtotal</span><span>₹${Number(order.totals?.subtotal || 0).toLocaleString('en-IN')}</span></div>
       <div class="row"><span>Delivery Fee</span><span>${Number(order.totals?.deliveryFee || 0) === 0 ? 'FREE' : `₹${Number(order.totals?.deliveryFee).toLocaleString('en-IN')}`}</span></div>
-      ${couponCode && discountAmt > 0 ? `<div class="row" style="color:#2e5a36;font-weight:700;"><span>Coupon (${escapeHtml(couponCode)})</span><span>-₹${discountAmt.toLocaleString('en-IN')}</span></div>` : ''}
+      ${discountAmt > 0 ? `<div class="row" style="color:#2e5a36;font-weight:700;"><span>Discount</span><span>-₹${discountAmt.toLocaleString('en-IN')}</span></div>` : ''}
       <div class="row"><span>GST (5%)</span><span>₹${Number(order.totals?.tax || 0).toLocaleString('en-IN')}</span></div>
       <div class="total"><span>Grand Total</span><span>₹${Number(order.totals?.grandTotal || 0).toLocaleString('en-IN')}</span></div>
     </div>
@@ -646,18 +643,6 @@ export default function OrderSuccess() {
                   <strong>Ref:</strong> {order.payment.transactionId}
                 </p>
               )}
-              {(order.couponCode || order.coupon?.code) && (
-                <p className="mt-1 font-semibold" style={{ color: 'var(--success-color)' }}>
-                  ✦ Coupon {order.couponCode || order.coupon?.code} (&minus;₹
-                  {Number(
-                    order.discountAmount ||
-                      order.coupon?.discountAmount ||
-                      order.totals?.discount ||
-                      0
-                  ).toLocaleString('en-IN')}
-                  )
-                </p>
-              )}
               {order.gift?.isGift ? (
                 <p className="mt-1" style={{ color: 'var(--accent-terracotta)' }}>
                   🎁 Gift for <strong>{order.gift.recipientName}</strong>
@@ -774,7 +759,7 @@ export default function OrderSuccess() {
                   className="flex justify-between"
                   style={{ color: 'var(--success-color)' }}
                 >
-                  <dt>Coupon ({order.couponCode || order.coupon?.code})</dt>
+                  <dt>Discount</dt>
                   <dd className="font-bold">
                     &minus;₹{Number(order.totals.discount).toLocaleString('en-IN')}
                   </dd>

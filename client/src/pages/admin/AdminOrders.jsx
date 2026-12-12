@@ -335,19 +335,15 @@ export default function AdminOrders() {
                       <p className="font-serif-editorial text-lg font-bold">
                         ₹{Number(order.totals?.grandTotal || 0).toLocaleString('en-IN')}
                       </p>
-                      {(order.couponCode || order.coupon?.code) && (
+                      {Number(order.discountAmount || order.totals?.discount || 0) > 0 && (
                         <p
                           className="text-[10px] font-bold whitespace-nowrap"
                           style={{ color: 'var(--success-color)' }}
                         >
-                          {order.couponCode || order.coupon?.code} (&minus;₹
+                          &minus;₹
                           {Number(
-                            order.discountAmount ||
-                              order.coupon?.discountAmount ||
-                              order.totals?.discount ||
-                              0
+                            order.discountAmount || order.totals?.discount || 0
                           ).toLocaleString('en-IN')}
-                          )
                         </p>
                       )}
                     </td>
@@ -535,7 +531,7 @@ export default function AdminOrders() {
               </ul>
             </div>
 
-            {/* Applied Coupon & Order Totals Breakdown */}
+            {/* Order Totals Breakdown */}
             <div
               className="p-3.5 rounded-2xl border text-xs space-y-1.5"
               style={{
@@ -549,21 +545,17 @@ export default function AdminOrders() {
                   ₹{Number(selectedOrder.totals?.subtotal || 0).toLocaleString('en-IN')}
                 </span>
               </div>
-              {(selectedOrder.couponCode || selectedOrder.coupon?.code) && (
+              {Number(selectedOrder.discountAmount || selectedOrder.totals?.discount || 0) >
+                0 && (
                 <div
                   className="flex justify-between font-bold"
                   style={{ color: 'var(--success-color)' }}
                 >
-                  <span>
-                    Coupon ({selectedOrder.couponCode || selectedOrder.coupon?.code})
-                  </span>
+                  <span>Discount</span>
                   <span>
                     &minus;₹
                     {Number(
-                      selectedOrder.discountAmount ||
-                        selectedOrder.coupon?.discountAmount ||
-                        selectedOrder.totals?.discount ||
-                        0
+                      selectedOrder.discountAmount || selectedOrder.totals?.discount || 0
                     ).toLocaleString('en-IN')}
                   </span>
                 </div>

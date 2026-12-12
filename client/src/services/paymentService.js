@@ -7,75 +7,12 @@ export const TAX_RATE = 0.05 // 5% GST
 export const MIN_LEAD_TIME_HOURS = 3
 export const MAX_QTY_PER_ITEM = 10
 
-export const COUPONS_LIST = {
-  FRESH10: {
-    code: 'FRESH10',
-    type: 'percent',
-    value: 10,
-    maxDiscount: 350,
-    minSubtotal: 400,
-    description: '10% off (up to ₹350) on orders above ₹400',
-  },
-  WELCOME100: {
-    code: 'WELCOME100',
-    type: 'flat',
-    value: 100,
-    minSubtotal: 500,
-    description: 'Flat ₹100 off on orders above ₹500',
-  },
-  ATELIER15: {
-    code: 'ATELIER15',
-    type: 'percent',
-    value: 15,
-    maxDiscount: 600,
-    minSubtotal: 1500,
-    description: '15% off (up to ₹600) on orders above ₹1,500',
-  },
-}
-
 const getApiBase = () =>
   (import.meta.env && import.meta.env.VITE_API_URL) || 'http://localhost:5000/api'
-
-export function validateCouponCode(rawCode, subtotal) {
-  const code = String(rawCode || '').trim().toUpperCase()
-  if (!code) {
-    return { valid: false, error: 'Please enter a coupon code.' }
-  }
-  const coupon = COUPONS_LIST[code]
-  if (!coupon) {
-    return {
-      valid: false,
-      error: `Invalid coupon "${code}". Try FRESH10, WELCOME100, or ATELIER15.`,
-    }
-  }
-  if (subtotal < coupon.minSubtotal) {
-    return {
-      valid: false,
-      error: `Coupon ${code} requires a minimum subtotal of ₹${coupon.minSubtotal.toLocaleString('en-IN')}.`,
-    }
-  }
-
-  let discount = 0
-  if (coupon.type === 'flat') {
-    discount = coupon.value
-  } else if (coupon.type === 'percent') {
-    discount = Math.round((subtotal * coupon.value) / 100)
-    if (coupon.maxDiscount) discount = Math.min(discount, coupon.maxDiscount)
-  }
-  discount = Math.min(discount, subtotal)
-
-  return {
-    valid: true,
-    code,
-    discount,
-    description: coupon.description,
-  }
-}
 
 export function calculateOrderPricing(
   cartItems,
   deliveryMethod = 'delivery',
-  couponCode = '',
   catalogProducts = PRODUCTS
 ) {
   const productList =
@@ -105,24 +42,13 @@ export function calculateOrderPricing(
       ? 0
       : STANDARD_DELIVERY_FEE
 
-  let discount = 0
-  let appliedCoupon = null
-  if (couponCode) {
-    const res = validateCouponCode(couponCode, subtotal)
-    if (res.valid) {
-      discount = res.discount
-      appliedCoupon = res
-    }
-  }
-
-  const taxableAmount = Math.max(0, subtotal - discount)
-  const tax = Math.round(taxableAmount * TAX_RATE)
-  const grandTotal = taxableAmount + tax + deliveryFee
+  const discount = 0
+  const tax = Math.round(subtotal * TAX_RATE)
+  const grandTotal = subtotal + tax + deliveryFee
 
   return {
     lineItems,
     outOfStockItems,
-    appliedCoupon,
     totals: {
       subtotal,
       deliveryFee,
@@ -271,57 +197,14 @@ export const paymentService = {
     return ADAPTERS[method] || codAdapter
   },
 
-  async validateCouponOnServer({
-    couponCode,
-    items = [],
-    deliveryMethod = 'delivery',
-    customer = {},
-    fallbackSubtotal = 0,
-  }) {
-    const cleanCode = String(couponCode || '').trim().toUpperCase()
-    if (!cleanCode) {
-      return { valid: false, error: 'Please enter a coupon code.' }
-    }
-    try {
-      const res = await axios.post(
-        `${getApiBase()}/coupons/validate`,
-        {
-          couponCode: cleanCode,
-          items: items.map((i) => ({ id: i.id, quantity: i.quantity })),
-          deliveryMethod,
-          customer: {
-            phone: customer?.phone || '',
-            email: customer?.email || '',
-          },
-          subtotal: fallbackSubtotal,
-        },
-        { timeout: 2500 }
-      )
-      return { ...res.data, source: 'server' }
-    } catch (err) {
-      if (err.response && (err.response.status === 400 || err.response.status === 429)) {
-        return {
-          valid: false,
-          code: cleanCode,
-          error: err.response.data?.error || 'Invalid or expired coupon code.',
-          source: 'server',
-        }
-      }
-      // Graceful offline fallback when backend is unreachable
-      return { ...validateCouponCode(cleanCode, fallbackSubtotal), source: 'local' }
-    }
-  },
-
   async fetchServerQuote({
     items = [],
     deliveryMethod = 'delivery',
-    couponCode = '',
-    customer = {},
     catalogProducts = PRODUCTS,
   }) {
     if (!Array.isArray(items) || items.length === 0) {
       return {
-        ...calculateOrderPricing([], deliveryMethod, couponCode, catalogProducts),
+        ...calculateOrderPricing([], deliveryMethod, catalogProducts),
         source: 'local',
       }
     }
@@ -331,11 +214,6 @@ export const paymentService = {
         {
           items: items.map((i) => ({ id: i.id, quantity: i.quantity })),
           deliveryMethod,
-          couponCode,
-          customer: {
-            phone: customer?.phone || '',
-            email: customer?.email || '',
-          },
         },
         { timeout: 2500 }
       )
@@ -346,7 +224,7 @@ export const paymentService = {
       // Fallback to local pricing when backend is unreachable
     }
     return {
-      ...calculateOrderPricing(items, deliveryMethod, couponCode, catalogProducts),
+      ...calculateOrderPricing(items, deliveryMethod, catalogProducts),
       source: 'local',
     }
   },

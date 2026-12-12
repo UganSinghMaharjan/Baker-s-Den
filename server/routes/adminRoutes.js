@@ -224,24 +224,9 @@ router.get('/dashboard', (_req, res) => {
         (c) => c.status === 'Pending Quote'
       ).length,
     },
-    dailyCouponSummary: store.getDailyCouponAdminSummary(),
     lowStockProducts,
     recentOrders: orders.slice(0, 6),
   });
-});
-
-// GET /api/admin/daily-coupon
-router.get('/daily-coupon', (_req, res) => {
-  return res.json(store.getDailyCouponAdminSummary());
-});
-
-// POST /api/admin/daily-coupon/regenerate (Allowed only while 0 active redemptions exist)
-router.post('/daily-coupon/regenerate', async (_req, res) => {
-  const result = await withStoreLock(() => store.regenerateTodayDailyCoupon());
-  if (!result.ok) {
-    return res.status(400).json({ message: result.reason });
-  }
-  return res.json(store.getDailyCouponAdminSummary());
 });
 
 // GET /api/admin/orders

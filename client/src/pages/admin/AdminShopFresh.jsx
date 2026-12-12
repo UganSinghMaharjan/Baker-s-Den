@@ -372,7 +372,7 @@ export default function AdminShopFresh() {
                     onChange={(e) =>
                       setForm((p) => ({ ...p, announcementText: e.target.value }))
                     }
-                    placeholder="Example: Hot croissants out at 8:30 AM! Use code FRESH10 for 10% off."
+                    placeholder="Example: Hot croissants out at 8:30 AM! Free chilled delivery on orders over ₹1,500."
                     className="atelier-input bg-white"
                   />
                 </div>

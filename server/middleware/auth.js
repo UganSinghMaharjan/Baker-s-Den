@@ -127,40 +127,6 @@ export function resetAllRateLimits() {
   loginAttemptsByIp.clear();
 }
 
-// Rate limiter for POST /api/coupons/validate (10 attempts per minute per IP)
-const couponAttemptsByIp = new Map();
-const COUPON_MAX_ATTEMPTS = 10;
-const COUPON_WINDOW_MS = 60 * 1000;
-
-export function couponRateLimiter(req, res, next) {
-  const ip = getClientIp(req);
-  const now = Date.now();
-  if (couponAttemptsByIp.size > 500) {
-    for (const [k, v] of couponAttemptsByIp.entries()) {
-      if (now - v.windowStart > COUPON_WINDOW_MS) couponAttemptsByIp.delete(k);
-    }
-  }
-  const entry = couponAttemptsByIp.get(ip);
-
-  if (entry && now - entry.windowStart <= COUPON_WINDOW_MS) {
-    if (entry.count >= COUPON_MAX_ATTEMPTS) {
-      return res.status(429).json({
-        valid: false,
-        code: 'RATE_LIMITED',
-        error: 'Too many coupon attempts. Please wait a minute before trying again.',
-      });
-    }
-    entry.count += 1;
-  } else {
-    couponAttemptsByIp.set(ip, { count: 1, windowStart: now });
-  }
-  next();
-}
-
-export function resetCouponRateLimits() {
-  couponAttemptsByIp.clear();
-}
-
 // Rate limiter for public POST /api/orders/track & /invoice (per IP)
 const trackAttemptsByIp = new Map();
 const TRACK_MAX_ATTEMPTS = Number(TRACKING_CONFIG.ipMaxAttempts) || 10;

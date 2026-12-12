@@ -2,7 +2,6 @@ import fs from 'fs';
 import path from 'path';
 import crypto from 'crypto';
 import { fileURLToPath } from 'url';
-import { DAILY_COUPON_CONFIG } from '../config/dailyCouponConfig.js';
 import { TRACKING_CONFIG } from '../config/trackingConfig.js';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
@@ -78,7 +77,7 @@ export function timingSafePhoneLast4Match(order, rawLast4) {
   return Boolean(expected) && equal;
 }
 
-// In-process async mutex queue to serialize read-check-write coupon reservations
+// In-process async mutex queue to serialize read-check-write store mutations
 let storeQueue = Promise.resolve();
 export function withStoreLock(fn) {
   const run = storeQueue.then(
@@ -91,44 +90,11 @@ export function withStoreLock(fn) {
 
 export function getNptDateString(dateObj = new Date()) {
   return new Intl.DateTimeFormat('en-CA', {
-    timeZone: DAILY_COUPON_CONFIG.timezone || 'Asia/Kathmandu',
+    timeZone: 'Asia/Kathmandu',
     year: 'numeric',
     month: '2-digit',
     day: '2-digit',
   }).format(dateObj);
-}
-
-export function getNptBoundsIso(dateStr) {
-  return {
-    startsAt: new Date(`${dateStr}T00:00:00.000+05:45`).toISOString(),
-    expiresAt: new Date(`${dateStr}T23:59:59.999+05:45`).toISOString(),
-  };
-}
-
-export function normalizeCustomerContact(customer = {}) {
-  const rawPhone = String(customer.phone || '').replace(/[^0-9]/g, '');
-  // Match last 10 digits when country prefix (+977 / +91) varies, else cleaned digits
-  const normalizedPhone = rawPhone.length > 10 ? rawPhone.slice(-10) : rawPhone;
-  const normalizedEmail = String(customer.email || '').trim().toLowerCase();
-  const parts = [];
-  if (normalizedPhone) parts.push(`p:${normalizedPhone}`);
-  if (normalizedEmail) parts.push(`e:${normalizedEmail}`);
-  return {
-    normalizedPhone,
-    normalizedEmail,
-    customerKey: parts.join('|') || 'guest',
-  };
-}
-
-function generateReadableCode(existingCodesSet) {
-  const prefix = String(DAILY_COUPON_CONFIG.prefix || 'BAKE').toUpperCase();
-  for (let attempt = 0; attempt < 25; attempt += 1) {
-    const candidate = `${prefix}-${generateCryptoSuffix(4)}`;
-    if (!existingCodesSet.has(candidate)) {
-      return candidate;
-    }
-  }
-  return `${prefix}-${crypto.randomBytes(2).toString('hex').toUpperCase()}`;
 }
 
 const INITIAL_PRODUCTS = [
@@ -508,16 +474,12 @@ const INITIAL_ORDERS = [
       status: 'Paid',
       transactionId: 'pay_demo_849201',
     },
-    coupon: {
-      code: 'WELCOME100',
-      discountAmount: 100,
-    },
     totals: {
       subtotal: 2430,
       deliveryFee: 0,
-      discount: 100,
-      tax: 117,
-      grandTotal: 2447,
+      discount: 0,
+      tax: 122,
+      grandTotal: 2552,
     },
     orderStatus: 'Baking',
     statusHistory: [
@@ -576,7 +538,6 @@ const INITIAL_ORDERS = [
       status: 'Pay at Handover',
       transactionId: 'COD-BD-20260011',
     },
-    coupon: { code: '', discountAmount: 0 },
     totals: {
       subtotal: 1650,
       deliveryFee: 0,
@@ -679,31 +640,6 @@ const INITIAL_SHOP_FRESH_CONFIG = {
   bottomBannerCtaText: 'Build Your Custom Cake',
 };
 
-function sanitizeCoupons(list) {
-  if (!Array.isArray(list)) return [];
-  return list.filter(
-    (c) =>
-      c &&
-      typeof c === 'object' &&
-      typeof c.id === 'string' &&
-      typeof c.code === 'string' &&
-      typeof c.date === 'string' &&
-      Number(c.usageLimit) > 0
-  );
-}
-
-function sanitizeRedemptions(list) {
-  if (!Array.isArray(list)) return [];
-  return list.filter(
-    (r) =>
-      r &&
-      typeof r === 'object' &&
-      typeof r.id === 'string' &&
-      typeof r.couponId === 'string' &&
-      ['reserved', 'confirmed', 'released'].includes(r.status)
-  );
-}
-
 function createStartupBackupIfNeeded(rawJson) {
   try {
     fs.mkdirSync(backupsDirPath, { recursive: true });
@@ -785,8 +721,6 @@ function loadStore() {
           ? parsed.customOrders
           : INITIAL_CUSTOM_ORDERS,
         messages: Array.isArray(parsed.messages) ? parsed.messages : INITIAL_MESSAGES,
-        coupons: sanitizeCoupons(parsed.coupons),
-        couponRedemptions: sanitizeRedemptions(parsed.couponRedemptions),
         trackingLockouts:
           parsed.trackingLockouts && typeof parsed.trackingLockouts === 'object'
             ? parsed.trackingLockouts
@@ -806,8 +740,6 @@ function loadStore() {
     orders: INITIAL_ORDERS,
     customOrders: INITIAL_CUSTOM_ORDERS,
     messages: INITIAL_MESSAGES,
-    coupons: [],
-    couponRedemptions: [],
     trackingLockouts: {},
     shopFreshConfig: { ...INITIAL_SHOP_FRESH_CONFIG },
     orderSequence: 20260015,
@@ -1051,12 +983,10 @@ export const store = {
     return true;
   },
 
-  commitCheckoutOrder({ newOrder, dailyCoupon = null, isCod = true }) {
-    this.expireStaleCouponReservations();
+  commitCheckoutOrder({ newOrder }) {
     const prevSnapshot = JSON.stringify({
       products: state.products,
       orders: state.orders,
-      couponRedemptions: state.couponRedemptions,
       orderSequence: state.orderSequence,
     });
 
@@ -1069,25 +999,6 @@ export const store = {
           code: 'OUT_OF_STOCK',
           outOfStockItems: stockRes.outOfStockItems,
         };
-      }
-
-      if (dailyCoupon?.isDailyCoupon && dailyCoupon.couponId) {
-        const couponRes = this.reserveDailyCouponSlot({
-          couponId: dailyCoupon.couponId,
-          orderId: newOrder.orderId,
-          customer: newOrder.customer,
-          status: isCod ? 'confirmed' : 'reserved',
-          skipSave: true,
-        });
-        if (!couponRes.ok) {
-          Object.assign(state, JSON.parse(prevSnapshot));
-          return {
-            ok: false,
-            status: 400,
-            code: 'COUPON_UNAVAILABLE',
-            error: couponRes.error,
-          };
-        }
       }
 
       newOrder.version = 1;
@@ -1238,7 +1149,6 @@ export const store = {
     const prevSnapshot = JSON.stringify({
       products: state.products,
       orders: state.orders,
-      couponRedemptions: state.couponRedemptions,
     });
 
     try {
@@ -1254,9 +1164,6 @@ export const store = {
           timestamp: nowIso,
         });
         if (orderStatus === 'Cancelled') {
-          this.releaseCouponRedemptionForOrder(order.orderId, 'Order cancelled by staff', {
-            skipSave: true,
-          });
           this.restoreStockForOrderInMemory(order);
         }
       }
@@ -1271,9 +1178,6 @@ export const store = {
           timestamp: nowIso,
         });
         if (paymentStatus === 'Failed') {
-          this.releaseCouponRedemptionForOrder(order.orderId, 'Payment marked failed', {
-            skipSave: true,
-          });
           this.restoreStockForOrderInMemory(order);
         } else if (paymentStatus === 'Paid') {
           if (!order.stockDeducted && order.orderStatus !== 'Cancelled') {
@@ -1288,7 +1192,6 @@ export const store = {
               };
             }
           }
-          this.confirmCouponRedemptionForOrder(order.orderId, { skipSave: true });
         }
       }
 
@@ -1321,282 +1224,6 @@ export const store = {
       changedBy,
     });
     return res.ok ? res.order : null;
-  },
-
-  // --- DAILY COUPON PERSISTENCE & REDEMPTIONS ---
-  expireStaleCouponReservations() {
-    const timeoutMs =
-      (Number(DAILY_COUPON_CONFIG.reservationTimeoutMinutes) || 15) * 60 * 1000;
-    const now = Date.now();
-    let changed = false;
-
-    for (const red of state.couponRedemptions) {
-      if (red.status !== 'reserved') continue;
-      const linkedOrder = this.getOrderById(red.orderId);
-      const isPaidOrConfirmed =
-        linkedOrder?.payment?.status === 'Paid' ||
-        linkedOrder?.orderStatus === 'Confirmed' ||
-        linkedOrder?.orderStatus === 'Baking' ||
-        linkedOrder?.orderStatus === 'Out for Delivery' ||
-        linkedOrder?.orderStatus === 'Delivered';
-
-      if (isPaidOrConfirmed) continue;
-
-      const createdMs = new Date(red.createdAt).getTime();
-      const isCancelled = linkedOrder?.orderStatus === 'Cancelled';
-      const isFailed = linkedOrder?.payment?.status === 'Failed';
-      if (isCancelled || isFailed || (!Number.isNaN(createdMs) && now - createdMs >= timeoutMs)) {
-        red.status = 'released';
-        red.updatedAt = new Date().toISOString();
-        red.releaseReason = isCancelled
-          ? 'Order cancelled'
-          : isFailed
-            ? 'Payment failed'
-            : 'Reservation timeout';
-        changed = true;
-      }
-    }
-
-    if (changed) {
-      saveStore(state);
-    }
-    return changed;
-  },
-
-  getOrCreateDailyCoupon(now = new Date()) {
-    this.expireStaleCouponReservations();
-    const todayNpt = getNptDateString(now);
-    const existing = state.coupons.find((c) => c.date === todayNpt);
-    if (existing) return existing;
-
-    const minLim = Math.max(1, Number(DAILY_COUPON_CONFIG.minUsageLimit) || 3);
-    const maxLim = Math.max(minLim, Number(DAILY_COUPON_CONFIG.maxUsageLimit) || 5);
-    const usageLimit = crypto.randomInt(minLim, maxLim + 1);
-    const existingCodes = new Set(state.coupons.map((c) => c.code.toUpperCase()));
-    const code = generateReadableCode(existingCodes);
-    const { expiresAt } = getNptBoundsIso(todayNpt);
-
-    const newCoupon = {
-      id: `cpn-${todayNpt}-${crypto.randomBytes(3).toString('hex')}`,
-      code,
-      date: todayNpt,
-      discountType: DAILY_COUPON_CONFIG.discountType === 'fixed' ? 'fixed' : 'percent',
-      discountValue: Number(DAILY_COUPON_CONFIG.discountValue) || 10,
-      maxDiscount:
-        DAILY_COUPON_CONFIG.maxDiscount !== null &&
-        DAILY_COUPON_CONFIG.maxDiscount !== undefined
-          ? Number(DAILY_COUPON_CONFIG.maxDiscount)
-          : null,
-      usageLimit,
-      createdAt: now.toISOString(),
-      expiresAt,
-    };
-
-    state.coupons.unshift(newCoupon);
-    saveStore(state);
-    return newCoupon;
-  },
-
-  regenerateTodayDailyCoupon(now = new Date()) {
-    this.expireStaleCouponReservations();
-    const todayNpt = getNptDateString(now);
-    let coupon = this.getOrCreateDailyCoupon(now);
-    const activeRedemptions = state.couponRedemptions.filter(
-      (r) => r.couponId === coupon.id && (r.status === 'reserved' || r.status === 'confirmed')
-    );
-
-    if (activeRedemptions.length > 0) {
-      return {
-        ok: false,
-        reason: 'Cannot regenerate today’s coupon because slots have already been reserved or used.',
-      };
-    }
-
-    const existingCodes = new Set(state.coupons.map((c) => c.code.toUpperCase()));
-    const minLim = Math.max(1, Number(DAILY_COUPON_CONFIG.minUsageLimit) || 3);
-    const maxLim = Math.max(minLim, Number(DAILY_COUPON_CONFIG.maxUsageLimit) || 5);
-    const { expiresAt } = getNptBoundsIso(todayNpt);
-
-    const idx = state.coupons.findIndex((c) => c.id === coupon.id);
-    const regenerated = {
-      id: `cpn-${todayNpt}-${crypto.randomBytes(3).toString('hex')}`,
-      code: generateReadableCode(existingCodes),
-      date: todayNpt,
-      discountType: DAILY_COUPON_CONFIG.discountType === 'fixed' ? 'fixed' : 'percent',
-      discountValue: Number(DAILY_COUPON_CONFIG.discountValue) || 10,
-      maxDiscount:
-        DAILY_COUPON_CONFIG.maxDiscount !== null &&
-        DAILY_COUPON_CONFIG.maxDiscount !== undefined
-          ? Number(DAILY_COUPON_CONFIG.maxDiscount)
-          : null,
-      usageLimit: crypto.randomInt(minLim, maxLim + 1),
-      createdAt: now.toISOString(),
-      expiresAt,
-    };
-
-    if (idx > -1) {
-      state.coupons[idx] = regenerated;
-    } else {
-      state.coupons.unshift(regenerated);
-    }
-    saveStore(state);
-    return { ok: true, coupon: regenerated };
-  },
-
-  getCouponByCode(rawCode) {
-    const clean = String(rawCode || '').trim().toUpperCase();
-    if (!clean) return null;
-    return state.coupons.find((c) => c.code.toUpperCase() === clean) || null;
-  },
-
-  getCouponStats(coupon) {
-    this.expireStaleCouponReservations();
-    const todayNpt = getNptDateString();
-    const redemptions = state.couponRedemptions.filter((r) => r.couponId === coupon.id);
-    const confirmedCount = redemptions.filter((r) => r.status === 'confirmed').length;
-    const reservedCount = redemptions.filter((r) => r.status === 'reserved').length;
-    const activeCount = confirmedCount + reservedCount;
-    const remaining = Math.max(0, coupon.usageLimit - activeCount);
-    const isExpired =
-      coupon.date < todayNpt || Date.now() > new Date(coupon.expiresAt).getTime();
-
-    let status = 'Active';
-    if (isExpired) {
-      status = 'Expired';
-    } else if (remaining <= 0) {
-      status = 'Fully Used';
-    }
-
-    return {
-      ...coupon,
-      confirmedCount,
-      reservedCount,
-      usedCount: activeCount,
-      remaining,
-      status,
-    };
-  },
-
-  getDailyCouponAdminSummary() {
-    const todayCoupon = this.getOrCreateDailyCoupon();
-    const sorted = [...state.coupons].sort((a, b) => (a.date < b.date ? 1 : -1));
-    const history = sorted.map((c) => this.getCouponStats(c));
-    return {
-      todayCoupon: this.getCouponStats(todayCoupon),
-      history: history.slice(0, 30),
-    };
-  },
-
-  hasCustomerRedeemedCoupon(couponId, customer = {}, excludeOrderId = '') {
-    this.expireStaleCouponReservations();
-    const { normalizedPhone, normalizedEmail } = normalizeCustomerContact(customer);
-    if (!normalizedPhone && !normalizedEmail) return false;
-
-    return state.couponRedemptions.some((r) => {
-      if (r.couponId !== couponId) return false;
-      if (r.status !== 'reserved' && r.status !== 'confirmed') return false;
-      if (excludeOrderId && r.orderId === excludeOrderId) return false;
-      const phoneMatch = Boolean(normalizedPhone && r.normalizedPhone === normalizedPhone);
-      const emailMatch = Boolean(normalizedEmail && r.normalizedEmail === normalizedEmail);
-      return phoneMatch || emailMatch;
-    });
-  },
-
-  reserveDailyCouponSlot({
-    couponId,
-    orderId,
-    customer = {},
-    status = 'reserved',
-    skipSave = false,
-  }) {
-    this.expireStaleCouponReservations();
-    const coupon = state.coupons.find((c) => c.id === couponId);
-    if (!coupon) {
-      return { ok: false, error: 'This coupon code is invalid or has expired.' };
-    }
-
-    const todayNpt = getNptDateString();
-    if (coupon.date !== todayNpt || Date.now() > new Date(coupon.expiresAt).getTime()) {
-      return { ok: false, error: 'This coupon code is invalid or has expired.' };
-    }
-
-    const existingForOrder = state.couponRedemptions.find(
-      (r) =>
-        r.couponId === couponId &&
-        r.orderId === orderId &&
-        (r.status === 'reserved' || r.status === 'confirmed')
-    );
-    if (existingForOrder) {
-      if (status === 'confirmed' && existingForOrder.status !== 'confirmed') {
-        existingForOrder.status = 'confirmed';
-        existingForOrder.updatedAt = new Date().toISOString();
-        if (!skipSave) saveStore(state);
-      }
-      return { ok: true, redemption: existingForOrder };
-    }
-
-    if (this.hasCustomerRedeemedCoupon(couponId, customer, orderId)) {
-      return {
-        ok: false,
-        error: 'You have already redeemed today’s daily coupon on another order.',
-      };
-    }
-
-    const stats = this.getCouponStats(coupon);
-    if (stats.remaining <= 0) {
-      return {
-        ok: false,
-        error: 'All daily coupon slots have been claimed for today.',
-      };
-    }
-
-    const contact = normalizeCustomerContact(customer);
-    const redemption = {
-      id: `red-${Date.now()}-${crypto.randomBytes(3).toString('hex')}`,
-      couponId,
-      orderId,
-      customerKey: contact.customerKey,
-      normalizedPhone: contact.normalizedPhone,
-      normalizedEmail: contact.normalizedEmail,
-      status: status === 'confirmed' ? 'confirmed' : 'reserved',
-      createdAt: new Date().toISOString(),
-      updatedAt: new Date().toISOString(),
-    };
-
-    state.couponRedemptions.unshift(redemption);
-    if (!skipSave) saveStore(state);
-    return { ok: true, redemption };
-  },
-
-  confirmCouponRedemptionForOrder(orderId, { skipSave = false } = {}) {
-    let changed = false;
-    for (const r of state.couponRedemptions) {
-      if (r.orderId === orderId && r.status === 'reserved') {
-        r.status = 'confirmed';
-        r.updatedAt = new Date().toISOString();
-        changed = true;
-      }
-    }
-    if (changed && !skipSave) saveStore(state);
-    return changed;
-  },
-
-  releaseCouponRedemptionForOrder(orderId, reason = 'Released', { skipSave = false } = {}) {
-    let changed = false;
-    for (const r of state.couponRedemptions) {
-      if (r.orderId === orderId && (r.status === 'reserved' || r.status === 'confirmed')) {
-        r.status = 'released';
-        r.releaseReason = reason;
-        r.updatedAt = new Date().toISOString();
-        changed = true;
-      }
-    }
-    if (changed && !skipSave) saveStore(state);
-    return changed;
-  },
-
-  getCouponRedemptionByOrderId(orderId) {
-    return state.couponRedemptions.find((r) => r.orderId === orderId) || null;
   },
 
   getCustomOrders() {

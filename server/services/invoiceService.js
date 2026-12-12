@@ -277,22 +277,14 @@ export async function generateOrderInvoicePdf(order, options = {}) {
 
     const subtotal = Number(order.totals?.subtotal || 0);
     const deliveryFee = Number(order.totals?.deliveryFee || 0);
-    const discount = Number(
-      order.discountAmount ?? order.coupon?.discountAmount ?? order.totals?.discount ?? 0
-    );
-    const couponCode = order.couponCode || order.coupon?.code || '';
+    const discount = Number(order.discountAmount ?? order.totals?.discount ?? 0);
     const tax = Number(order.totals?.tax || 0);
     const grandTotal = Number(order.totals?.grandTotal || 0);
 
     addTotalRow('Subtotal:', formatRs(subtotal));
     addTotalRow('Delivery Fee:', deliveryFee === 0 ? 'FREE' : formatRs(deliveryFee));
     if (discount > 0) {
-      addTotalRow(
-        `Discount${couponCode ? ` (${couponCode})` : ''}:`,
-        `- ${formatRs(discount)}`,
-        false,
-        '#2e5a36'
-      );
+      addTotalRow('Discount:', `- ${formatRs(discount)}`, false, '#2e5a36');
     }
     addTotalRow('GST (5%):', formatRs(tax));
 

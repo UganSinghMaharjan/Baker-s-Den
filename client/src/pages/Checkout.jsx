@@ -10,7 +10,6 @@ import {
 import Stepper from '../components/Stepper'
 import OrderSummary from '../components/OrderSummary'
 import PaymentMethodSelector from '../components/PaymentMethodSelector'
-import CouponInput from '../components/CouponInput'
 import Footer from '../components/Footer'
 
 const CHECKOUT_STORAGE_KEY = 'bakersden_checkout_draft'
@@ -143,11 +142,10 @@ export default function Checkout() {
   const [giftMessage, setGiftMessage] = useState(initialDraft?.giftMessage || '')
   const [hidePrices, setHidePrices] = useState(initialDraft?.hidePrices || false)
 
-  // Step 3: Payment method & Coupon
+  // Step 3: Payment method
   const [paymentMethod, setPaymentMethod] = useState(
     initialDraft?.paymentMethod || 'cod'
   )
-  const [couponCode, setCouponCode] = useState(initialDraft?.couponCode || '')
 
   // Step 4: Terms & Submission
   const [agreedToTerms, setAgreedToTerms] = useState(true)
@@ -165,11 +163,11 @@ export default function Checkout() {
   const formContainerRef = useRef(null)
 
   const todayStr = getTodayDateString()
-  const localPricing = calculateOrderPricing(cartItems, deliveryMethod, couponCode, products)
+  const localPricing = calculateOrderPricing(cartItems, deliveryMethod, products)
   const [serverPricing, setServerPricing] = useState(null)
   const pricing = serverPricing || localPricing
 
-  // Sync authoritative prices & coupon discount from server whenever cart, delivery, coupon, or customer changes
+  // Sync authoritative prices from server whenever cart, delivery, or catalog changes
   useEffect(() => {
     if (cartItems.length === 0) return
     let active = true
@@ -177,22 +175,16 @@ export default function Checkout() {
       .fetchServerQuote({
         items: cartItems,
         deliveryMethod,
-        couponCode,
-        customer: { phone, email },
         catalogProducts: products,
       })
       .then((quote) => {
         if (!active) return
         setServerPricing(quote)
-        if (quote?.couponError && couponCode) {
-          setCouponCode('')
-          showToast(quote.couponError)
-        }
       })
     return () => {
       active = false
     }
-  }, [cartItems, deliveryMethod, couponCode, phone, email, products, showToast])
+  }, [cartItems, deliveryMethod, products])
 
   // Redirect to /cart if cart is empty (unless we just completed an order)
   useEffect(() => {
@@ -241,7 +233,6 @@ export default function Checkout() {
           giftMessage,
           hidePrices,
           paymentMethod,
-          couponCode,
           idempotencyKey,
         })
       )
@@ -268,7 +259,6 @@ export default function Checkout() {
     giftMessage,
     hidePrices,
     paymentMethod,
-    couponCode,
     idempotencyKey,
   ])
 
@@ -461,7 +451,6 @@ export default function Checkout() {
         hidePrices: isGift ? hidePrices : false,
       },
       paymentMethod,
-      couponCode: pricing.appliedCoupon?.code || '',
     }
 
     try {
@@ -538,12 +527,7 @@ export default function Checkout() {
                   status: 'Pay at Handover',
                   transactionId: `COD-${fallbackCode}`,
                 },
-                couponCode: pricing.appliedCoupon?.code || '',
                 discountAmount: pricing.totals.discount,
-                coupon: {
-                  code: pricing.appliedCoupon?.code || '',
-                  discountAmount: pricing.totals.discount,
-                },
                 totals: pricing.totals,
                 orderStatus: 'Confirmed',
                 statusHistory: [
@@ -1377,26 +1361,6 @@ export default function Checkout() {
                   hasRazorpayKey={Boolean(import.meta.env?.VITE_RAZORPAY_KEY_ID)}
                 />
 
-                {/* Mobile Promo / Daily Coupon Box alongside Payment Method */}
-                <div
-                  className="lg:hidden p-4 sm:p-5 rounded-2xl border"
-                  style={{
-                    backgroundColor: 'var(--bg-subtle)',
-                    borderColor: 'var(--border-card)',
-                  }}
-                >
-                  <CouponInput
-                    inputId="payment-coupon-input"
-                    subtotal={pricing.totals.subtotal}
-                    cartItems={pricing.lineItems}
-                    deliveryMethod={deliveryMethod}
-                    customer={{ phone, email }}
-                    appliedCoupon={pricing.appliedCoupon}
-                    onApplyCoupon={setCouponCode}
-                    onRemoveCoupon={() => setCouponCode('')}
-                  />
-                </div>
-
                 <div className="pt-2 flex items-center justify-between gap-3">
                   <button
                     type="button"
@@ -1642,9 +1606,6 @@ export default function Checkout() {
             <OrderSummary
               pricing={pricing}
               deliveryMethod={deliveryMethod}
-              customer={{ phone, email }}
-              onApplyCoupon={setCouponCode}
-              onRemoveCoupon={() => setCouponCode('')}
               onRemoveOutOfStockItem={removeFromCart}
             />
           </div>

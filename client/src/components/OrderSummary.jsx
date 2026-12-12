@@ -1,19 +1,15 @@
 import { useState } from 'react'
 import { Link } from 'react-router-dom'
 import { FREE_DELIVERY_THRESHOLD } from '../services/paymentService'
-import CouponInput from './CouponInput'
 
 export default function OrderSummary({
   pricing,
   deliveryMethod,
-  customer = {},
-  onApplyCoupon,
-  onRemoveCoupon,
   onRemoveOutOfStockItem,
   editableLink = true,
 }) {
   const [mobileExpanded, setMobileExpanded] = useState(false)
-  const { lineItems, outOfStockItems, appliedCoupon, totals } = pricing
+  const { lineItems, outOfStockItems, totals } = pricing
 
   const amountToFreeDelivery = Math.max(0, FREE_DELIVERY_THRESHOLD - totals.subtotal)
 
@@ -139,22 +135,6 @@ export default function OrderSummary({
           </div>
         )}
 
-        {/* Coupon Input */}
-        <div
-          className="pt-3 border-t"
-          style={{ borderColor: 'var(--border-light)' }}
-        >
-          <CouponInput
-            subtotal={totals.subtotal}
-            cartItems={lineItems}
-            deliveryMethod={deliveryMethod}
-            customer={customer}
-            appliedCoupon={appliedCoupon}
-            onApplyCoupon={onApplyCoupon}
-            onRemoveCoupon={onRemoveCoupon}
-          />
-        </div>
-
         {/* Totals Breakdown */}
         <dl
           className="pt-3 border-t space-y-2 text-xs"
@@ -183,7 +163,7 @@ export default function OrderSummary({
               className="flex items-center justify-between"
               style={{ color: 'var(--success-color)' }}
             >
-              <dt>Coupon Discount ({appliedCoupon?.code})</dt>
+              <dt>Discount</dt>
               <dd className="font-bold">&minus;₹{totals.discount.toLocaleString('en-IN')}</dd>
             </div>
           )}
