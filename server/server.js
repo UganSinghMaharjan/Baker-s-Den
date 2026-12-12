@@ -6,13 +6,34 @@ import { fileURLToPath } from 'url';
 import orderRoutes from './routes/orderRoutes.js';
 import adminRoutes from './routes/adminRoutes.js';
 import { securityHeaders } from './middleware/auth.js';
+import { store, isServerlessRuntime } from './data/store.js';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const app = express();
 app.set('trust proxy', 1);
 
+let initPromise = null;
+export async function initServerApp() {
+  if (!initPromise) {
+    initPromise = store.ensureLoaded().catch((err) => {
+      initPromise = null;
+      console.warn('Store initialization warning:', err.message);
+    });
+  }
+  await initPromise;
+}
+
+const configuredOrigins = String(process.env.CLIENT_ORIGIN || '')
+  .split(',')
+  .map((s) => s.trim())
+  .filter(Boolean);
+
 const allowedOrigins = [
-  process.env.CLIENT_ORIGIN || 'http://localhost:5173',
+  ...configuredOrigins,
+  ...(process.env.VERCEL_URL ? [`https://${process.env.VERCEL_URL}`] : []),
+  ...(process.env.VERCEL_PROJECT_PRODUCTION_URL
+    ? [`https://${process.env.VERCEL_PROJECT_PRODUCTION_URL}`]
+    : []),
   'http://localhost:5173',
   'http://127.0.0.1:5173',
   'http://localhost:6103',
@@ -20,6 +41,7 @@ const allowedOrigins = [
 ];
 
 const localOriginPattern = /^https?:\/\/(localhost|127\.0\.0\.1)(:\d+)?$/;
+const vercelPreviewPattern = /^https:\/\/[a-z0-9-]+\.vercel\.app$/i;
 
 app.use(securityHeaders);
 app.use(
@@ -28,7 +50,8 @@ app.use(
       if (
         !origin ||
         allowedOrigins.includes(origin) ||
-        localOriginPattern.test(origin)
+        localOriginPattern.test(origin) ||
+        (Boolean(process.env.VERCEL) && vercelPreviewPattern.test(origin))
       ) {
         return callback(null, true);
       }
@@ -39,15 +62,24 @@ app.use(
 );
 app.use(
   express.json({
-    limit: '2mb',
+    limit: '3mb',
     verify: (req, _res, buf) => {
       req.rawBody = buf;
     },
   })
 );
-app.use('/uploads', express.static(path.join(__dirname, 'uploads')));
+
+if (!isServerlessRuntime) {
+  app.use('/uploads', express.static(path.join(__dirname, 'uploads')));
+}
+
+app.use('/api', async (_req, _res, next) => {
+  await initServerApp();
+  next();
+});
 
 app.get('/', (_req, res) => res.json({ status: 'ok', message: 'API is running' }));
+app.get('/api/health', (_req, res) => res.json({ status: 'ok', message: 'API is running' }));
 
 // Public storefront & guest order routes (NO customer login or registration endpoints exist)
 app.use('/api', orderRoutes);
@@ -57,4 +89,10 @@ app.use('/api/admin', adminRoutes);
 
 const PORT = process.env.PORT || 5000;
 
-app.listen(PORT, () => console.log(`Server running on http://localhost:${PORT} (store: db.json)`));
+if (!process.env.VERCEL) {
+  initServerApp().finally(() => {
+    app.listen(PORT, () => console.log(`Server running on http://localhost:${PORT}`));
+  });
+}
+
+export default app;

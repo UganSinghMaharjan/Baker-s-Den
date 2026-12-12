@@ -733,7 +733,20 @@ router.post('/orders/invoice', trackAndInvoiceRateLimiter, async (req, res) => {
       return res.status(verified.status).json({ message: verified.message });
     }
     const order = verified.order;
-    const originHeader = req.get('origin') || process.env.CLIENT_ORIGIN || 'http://localhost:5173';
+    const host = req.get('host');
+    const proto = String(req.get('x-forwarded-proto') || req.protocol || 'https')
+      .split(',')[0]
+      .trim();
+    const vercelProd = process.env.VERCEL_PROJECT_PRODUCTION_URL
+      ? `https://${process.env.VERCEL_PROJECT_PRODUCTION_URL}`
+      : '';
+    const vercelUrl = process.env.VERCEL_URL ? `https://${process.env.VERCEL_URL}` : '';
+    const originHeader =
+      req.get('origin') ||
+      process.env.CLIENT_ORIGIN ||
+      vercelProd ||
+      vercelUrl ||
+      (host ? `${proto}://${host}` : '');
     const pdfBuffer = await generateOrderInvoicePdf(order, { clientOrigin: originHeader });
     res.setHeader('Content-Type', 'application/pdf');
     res.setHeader('Content-Disposition', `attachment; filename="Invoice-${order.trackingId}.pdf"`);

@@ -1,5 +1,6 @@
 import axios from 'axios'
 import { PRODUCTS } from '../data/products'
+import { getApiBaseUrl } from './api'
 
 export const FREE_DELIVERY_THRESHOLD = 1500
 export const STANDARD_DELIVERY_FEE = 120
@@ -7,8 +8,7 @@ export const TAX_RATE = 0.05 // 5% GST
 export const MIN_LEAD_TIME_HOURS = 3
 export const MAX_QTY_PER_ITEM = 10
 
-const getApiBase = () =>
-  (import.meta.env && import.meta.env.VITE_API_URL) || 'http://localhost:5000/api'
+const getApiBase = () => getApiBaseUrl()
 
 export function calculateOrderPricing(
   cartItems,
@@ -61,8 +61,7 @@ export function calculateOrderPricing(
 
 export async function checkBackendHealth() {
   try {
-    const rootUrl = getApiBase().replace(/\/api\/?$/, '')
-    const res = await axios.get(rootUrl, { timeout: 1800 })
+    const res = await axios.get(`${getApiBase()}/health`, { timeout: 1800 })
     return res.data?.status === 'ok'
   } catch {
     return false

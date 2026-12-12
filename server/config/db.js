@@ -1,20 +1,30 @@
 import mongoose from 'mongoose';
 
 const connectDB = async () => {
-  if (!process.env.MONGO_URI) {
-    console.warn('MONGO_URI not set — running with in-memory order store');
+  const uri = String(process.env.MONGO_URI || '').trim();
+  if (!uri) {
     return false;
   }
-  try {
-    await mongoose.connect(process.env.MONGO_URI, {
-      serverSelectionTimeoutMS: 2500,
-    });
-    console.log('MongoDB connected');
+
+  if (mongoose.connection.readyState === 1) {
     return true;
-  } catch (err) {
-    console.warn('MongoDB unavailable, falling back to in-memory order store:', err.message);
-    return false;
   }
+
+  if (!globalThis.__bakersdenMongoosePromise) {
+    globalThis.__bakersdenMongoosePromise = mongoose
+      .connect(uri, {
+        serverSelectionTimeoutMS: 5000,
+        bufferCommands: false,
+      })
+      .then(() => true)
+      .catch((err) => {
+        globalThis.__bakersdenMongoosePromise = null;
+        console.warn('MongoDB unavailable, falling back to store file:', err.message);
+        return false;
+      });
+  }
+
+  return globalThis.__bakersdenMongoosePromise;
 };
 
 export default connectDB;

@@ -1,15 +1,22 @@
 {
-  "name": "mern-app",
+  "name": "bakersden",
   "version": "1.0.0",
+  "type": "module",
+  "engines": {
+    "node": "22.x"
+  },
   "scripts": {
     "dev": "concurrently -n server,client -c blue,green \"npm run dev --prefix server\" \"npm run dev --prefix client\"",
-    "install-all": "npm install && npm install --prefix server && npm install --prefix client",
+    "build": "npm run build --prefix client",
+    "start": "npm start --prefix server",
+    "lint": "npm run lint --prefix client",
+    "install-all": "npm install --no-audit --no-fund && npm install --no-audit --no-fund --prefix server && npm install --no-audit --no-fund --prefix client",
     "create-admin": "npm run create-admin --prefix server"
   },
   "keywords": [],
   "author": "",
   "license": "ISC",
-  "description": "",
+  "description": "Baker's Den storefront and admin platform",
   "devDependencies": {
     "concurrently": "^10.0.6"
   }

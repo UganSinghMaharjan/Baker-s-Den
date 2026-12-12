@@ -10,6 +10,19 @@ const adminJsonPath = path.resolve(__dirname, '../data/admin.json');
 export const ADMIN_COOKIE_NAME = 'bakersden_admin_token';
 export const TOKEN_TTL_SECONDS = 8 * 60 * 60; // 8 hours
 
+export function isProductionRuntime() {
+  return process.env.NODE_ENV === 'production' || Boolean(process.env.VERCEL);
+}
+
+export function getJwtSecret() {
+  const secret = String(process.env.JWT_SECRET || '').trim();
+  if (secret) return secret;
+  if (isProductionRuntime()) {
+    throw new Error('JWT_SECRET environment variable must be configured in production.');
+  }
+  return 'bakersden_dev_only_secret';
+}
+
 export function parseCookies(cookieHeader = '') {
   const cookies = {};
   if (!cookieHeader) return cookies;
@@ -176,7 +189,7 @@ export function requireAdmin(req, res, next) {
   }
 
   try {
-    const decoded = jwt.verify(token, process.env.JWT_SECRET || 'bakersden_fallback_secret');
+    const decoded = jwt.verify(token, getJwtSecret());
     if (decoded.role !== 'admin') {
       return res.status(403).json({
         code: 'FORBIDDEN',

@@ -34,11 +34,18 @@ function formatNptDateTime(iso) {
  */
 export async function generateOrderInvoicePdf(order, options = {}) {
   const clientOrigin = String(
-    options.clientOrigin || process.env.CLIENT_ORIGIN || 'http://localhost:5173'
+    options.clientOrigin ||
+      process.env.CLIENT_ORIGIN ||
+      (process.env.VERCEL_PROJECT_PRODUCTION_URL
+        ? `https://${process.env.VERCEL_PROJECT_PRODUCTION_URL}`
+        : '') ||
+      (process.env.VERCEL_URL ? `https://${process.env.VERCEL_URL}` : '')
   ).replace(/\/+$/, '');
 
   const trackingCode = order.trackingId || 'BD-PENDING';
-  const trackUrl = `${clientOrigin}/track?id=${encodeURIComponent(trackingCode)}`;
+  const trackUrl = clientOrigin
+    ? `${clientOrigin}/track?id=${encodeURIComponent(trackingCode)}`
+    : `/track?id=${encodeURIComponent(trackingCode)}`;
   const qrBuffer = await QRCode.toBuffer(trackUrl, {
     type: 'png',
     width: 140,

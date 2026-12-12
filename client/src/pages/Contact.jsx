@@ -1,6 +1,7 @@
 import { useState } from 'react'
 import { Link } from 'react-router-dom'
 import axios from 'axios'
+import { getApiBaseUrl } from '../services/api'
 import {
   BRAND_CONTACT,
   CONTACT_SUBJECTS,
@@ -83,8 +84,7 @@ export default function Contact() {
       createdAt: new Date().toISOString(),
     }
 
-    const apiUrl =
-      (import.meta.env && import.meta.env.VITE_API_URL) || 'http://localhost:5000/api'
+    const apiUrl = getApiBaseUrl()
 
     try {
       await axios.post(`${apiUrl}/contact`, payload, { timeout: 1800 })

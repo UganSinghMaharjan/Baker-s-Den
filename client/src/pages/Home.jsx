@@ -1,5 +1,6 @@
 import { useState, useMemo, useRef } from 'react'
 import axios from 'axios'
+import { getApiBaseUrl } from '../services/api'
 import PaymentMethodSelector from '../components/PaymentMethodSelector'
 import Footer from '../components/Footer'
 
@@ -498,8 +499,7 @@ export default function Home({ onQuantityChange }) {
       createdAt: new Date().toISOString(),
     }
 
-    const apiUrl =
-      (import.meta.env && import.meta.env.VITE_API_URL) || 'http://localhost:5000/api'
+    const apiUrl = getApiBaseUrl()
 
     const minLoaderDelay = new Promise((resolve) => setTimeout(resolve, 1100))
 

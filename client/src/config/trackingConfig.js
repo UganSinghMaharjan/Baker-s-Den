@@ -105,7 +105,7 @@ export function buildAdminWhatsAppNotifyUrl(order, origin) {
 
   const code = order?.trackingId || order?.orderId || ''
   const baseOrigin =
-    origin || (typeof window !== 'undefined' ? window.location.origin : 'http://localhost:5173')
+    origin || (typeof window !== 'undefined' ? window.location.origin : '')
   const trackUrl = `${baseOrigin}/track?id=${encodeURIComponent(code)}`
   const firstName = String(order?.customer?.name || 'there')
     .trim()

@@ -10,60 +10,76 @@ import {
   ADMIN_COOKIE_NAME,
   TOKEN_TTL_SECONDS,
   getConfiguredAdminCredentials,
+  getJwtSecret,
+  isProductionRuntime,
   loginRateLimiter,
   recordFailedLoginAttempt,
   clearFailedLoginAttempts,
   requireAdmin,
 } from '../middleware/auth.js';
-import { store, withStoreLock, getNptDateString } from '../data/store.js';
+import {
+  store,
+  withStoreLock,
+  getNptDateString,
+  isServerlessRuntime,
+} from '../data/store.js';
 import { TRACKING_CONFIG } from '../config/trackingConfig.js';
 import { generateOrderInvoicePdf } from '../services/invoiceService.js';
 
 const router = express.Router();
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
-const uploadsDir = path.resolve(__dirname, '../uploads');
-fs.mkdirSync(uploadsDir, { recursive: true });
+const localUploadsDir = path.resolve(__dirname, '../uploads');
 
-// Validate image magic bytes (JPEG, PNG, WEBP) so spoofed MIME headers cannot pass
-function hasValidImageMagicBytes(filePath) {
-  try {
-    const fd = fs.openSync(filePath, 'r');
-    const buf = Buffer.alloc(12);
-    const bytesRead = fs.readSync(fd, buf, 0, 12, 0);
-    fs.closeSync(fd);
-    if (bytesRead < 4) return false;
-    // JPEG: FF D8 FF
-    if (buf[0] === 0xff && buf[1] === 0xd8 && buf[2] === 0xff) return true;
-    // PNG: 89 50 4E 47 0D 0A 1A 0A
-    if (
-      bytesRead >= 8 &&
-      buf[0] === 0x89 &&
-      buf[1] === 0x50 &&
-      buf[2] === 0x4e &&
-      buf[3] === 0x47 &&
-      buf[4] === 0x0d &&
-      buf[5] === 0x0a &&
-      buf[6] === 0x1a &&
-      buf[7] === 0x0a
-    ) {
-      return true;
-    }
-    // WEBP: RIFF....WEBP
-    if (
-      bytesRead >= 12 &&
-      buf.subarray(0, 4).toString('ascii') === 'RIFF' &&
-      buf.subarray(8, 12).toString('ascii') === 'WEBP'
-    ) {
-      return true;
-    }
-    return false;
-  } catch {
-    return false;
+function resolveClientOrigin(req) {
+  const host = req.get('host');
+  const proto = String(req.get('x-forwarded-proto') || req.protocol || 'https')
+    .split(',')[0]
+    .trim();
+  const vercelProd = process.env.VERCEL_PROJECT_PRODUCTION_URL
+    ? `https://${process.env.VERCEL_PROJECT_PRODUCTION_URL}`
+    : '';
+  const vercelUrl = process.env.VERCEL_URL ? `https://${process.env.VERCEL_URL}` : '';
+  return (
+    req.get('origin') ||
+    process.env.CLIENT_ORIGIN ||
+    vercelProd ||
+    vercelUrl ||
+    (host ? `${proto}://${host}` : '')
+  );
+}
+
+// Validate image magic bytes (JPEG, PNG, WEBP) from memory buffer so spoofed MIME headers cannot pass
+function hasValidImageMagicBytes(buf) {
+  if (!Buffer.isBuffer(buf) || buf.length < 4) return false;
+  // JPEG: FF D8 FF
+  if (buf[0] === 0xff && buf[1] === 0xd8 && buf[2] === 0xff) return true;
+  // PNG: 89 50 4E 47 0D 0A 1A 0A
+  if (
+    buf.length >= 8 &&
+    buf[0] === 0x89 &&
+    buf[1] === 0x50 &&
+    buf[2] === 0x4e &&
+    buf[3] === 0x47 &&
+    buf[4] === 0x0d &&
+    buf[5] === 0x0a &&
+    buf[6] === 0x1a &&
+    buf[7] === 0x0a
+  ) {
+    return true;
   }
+  // WEBP: RIFF....WEBP
+  if (
+    buf.length >= 12 &&
+    buf.subarray(0, 4).toString('ascii') === 'RIFF' &&
+    buf.subarray(8, 12).toString('ascii') === 'WEBP'
+  ) {
+    return true;
+  }
+  return false;
 }
 
 function cleanupLocalUploadIfUnused(imageUrl) {
-  if (!imageUrl || typeof imageUrl !== 'string') return;
+  if (isServerlessRuntime || !imageUrl || typeof imageUrl !== 'string') return;
   const idx = imageUrl.indexOf('/uploads/');
   if (idx === -1) return;
   const filename = path.basename(imageUrl.slice(idx + '/uploads/'.length));
@@ -72,8 +88,8 @@ function cleanupLocalUploadIfUnused(imageUrl) {
     .getProducts()
     .some((p) => String(p.image || '').includes(`/uploads/${filename}`));
   if (stillReferenced) return;
-  const target = path.join(uploadsDir, filename);
-  if (target.startsWith(uploadsDir) && fs.existsSync(target)) {
+  const target = path.join(localUploadsDir, filename);
+  if (target.startsWith(localUploadsDir) && fs.existsSync(target)) {
     try {
       fs.unlinkSync(target);
     } catch {
@@ -82,19 +98,10 @@ function cleanupLocalUploadIfUnused(imageUrl) {
   }
 }
 
-// Multer setup restricted to images only (max 5MB) with crypto filename
-const storage = multer.diskStorage({
-  destination: (_req, _file, cb) => cb(null, uploadsDir),
-  filename: (_req, file, cb) => {
-    const ext = path.extname(file.originalname).toLowerCase() || '.jpg';
-    const safeExt = ['.jpg', '.jpeg', '.png', '.webp'].includes(ext) ? ext : '.jpg';
-    cb(null, `product-${Date.now()}-${crypto.randomBytes(8).toString('hex')}${safeExt}`);
-  },
-});
-
+// Memory-first Multer upload (serverless-safe, max 4MB, images only)
 const upload = multer({
-  storage,
-  limits: { fileSize: 5 * 1024 * 1024 },
+  storage: multer.memoryStorage(),
+  limits: { fileSize: 4 * 1024 * 1024 },
   fileFilter: (_req, file, cb) => {
     const allowed = ['image/jpeg', 'image/png', 'image/webp'];
     if (!allowed.includes(file.mimetype)) {
@@ -103,6 +110,15 @@ const upload = multer({
     cb(null, true);
   },
 });
+
+function sanitizeImageUrl(raw, fallback = '') {
+  const val = String(raw || '').trim();
+  if (!val) return fallback;
+  if (/^data:image\/(jpeg|jpg|png|webp);base64,[A-Za-z0-9+/=]+$/.test(val)) {
+    return val.slice(0, 2 * 1024 * 1024);
+  }
+  return val.replace(/[<>]/g, '').slice(0, 500) || fallback;
+}
 
 function sanitizeText(str, maxLen = 500) {
   return String(str || '')
@@ -144,11 +160,11 @@ router.post('/login', loginRateLimiter, async (req, res) => {
 
     const token = jwt.sign(
       { email: adminCreds.email, role: 'admin' },
-      process.env.JWT_SECRET || 'bakersden_fallback_secret',
+      getJwtSecret(),
       { expiresIn: TOKEN_TTL_SECONDS }
     );
 
-    const isProd = process.env.NODE_ENV === 'production';
+    const isProd = isProductionRuntime();
     res.cookie(ADMIN_COOKIE_NAME, token, {
       httpOnly: true,
       sameSite: 'strict',
@@ -173,6 +189,7 @@ router.post('/logout', (_req, res) => {
   res.clearCookie(ADMIN_COOKIE_NAME, {
     httpOnly: true,
     sameSite: 'strict',
+    secure: isProductionRuntime(),
     path: '/',
   });
   return res.json({ message: 'Signed out' });
@@ -241,7 +258,7 @@ router.get('/orders/:orderId/invoice', async (req, res) => {
     if (!order) {
       return res.status(404).json({ message: 'Order not found.' });
     }
-    const originHeader = req.get('origin') || process.env.CLIENT_ORIGIN || 'http://localhost:5173';
+    const originHeader = resolveClientOrigin(req);
     const pdfBuffer = await generateOrderInvoicePdf(order, { clientOrigin: originHeader });
     res.setHeader('Content-Type', 'application/pdf');
     res.setHeader(
@@ -345,29 +362,66 @@ router.delete('/custom-orders/:orderId', async (req, res) => {
   return res.json({ deleted: true });
 });
 
-// POST /api/admin/upload (Image upload with magic-byte validation)
+// POST /api/admin/upload (Serverless-safe: Vercel Blob when configured, Data URI on Vercel, local disk in dev)
 router.post('/upload', (req, res) => {
-  upload.single('image')(req, res, (err) => {
+  upload.single('image')(req, res, async (err) => {
     if (err) {
       return res.status(400).json({ message: err.message || 'Image upload failed.' });
     }
-    if (!req.file) {
+    if (!req.file || !req.file.buffer) {
       return res.status(400).json({ message: 'No image file provided.' });
     }
-    if (!hasValidImageMagicBytes(req.file.path)) {
-      try {
-        fs.unlinkSync(req.file.path);
-      } catch {
-        // ignore
-      }
+    if (!hasValidImageMagicBytes(req.file.buffer)) {
       return res.status(400).json({
         message: 'Uploaded file does not match a valid JPG, PNG, or WEBP image signature.',
       });
     }
-    const hostUrl = `${req.protocol}://${req.get('host')}`;
-    return res.json({
-      imageUrl: `${hostUrl}/uploads/${req.file.filename}`,
-    });
+
+    const ext = path.extname(req.file.originalname).toLowerCase() || '.jpg';
+    const safeExt = ['.jpg', '.jpeg', '.png', '.webp'].includes(ext) ? ext : '.jpg';
+    const filename = `product-${Date.now()}-${crypto.randomBytes(8).toString('hex')}${safeExt}`;
+
+    const blobToken = String(process.env.BLOB_READ_WRITE_TOKEN || '').trim();
+    if (blobToken) {
+      try {
+        const blobRes = await fetch(`https://blob.vercel-storage.com/products/${filename}`, {
+          method: 'PUT',
+          headers: {
+            authorization: `Bearer ${blobToken}`,
+            'x-content-type': req.file.mimetype,
+            'x-api-version': '7',
+          },
+          body: req.file.buffer,
+        });
+        if (!blobRes.ok) {
+          return res.status(502).json({ message: 'External image storage upload failed.' });
+        }
+        const blobData = await blobRes.json();
+        return res.json({ imageUrl: blobData.url });
+      } catch {
+        return res.status(502).json({ message: 'External image storage unavailable.' });
+      }
+    }
+
+    if (isServerlessRuntime) {
+      if (req.file.buffer.length > 1500 * 1024) {
+        return res.status(400).json({
+          message:
+            'Image must be under 1.5MB on serverless without Vercel Blob configured.',
+        });
+      }
+      const dataUri = `data:${req.file.mimetype};base64,${req.file.buffer.toString('base64')}`;
+      return res.json({ imageUrl: dataUri });
+    }
+
+    try {
+      fs.mkdirSync(localUploadsDir, { recursive: true });
+      fs.writeFileSync(path.join(localUploadsDir, filename), req.file.buffer);
+      const hostUrl = req.get('host') ? `${req.protocol}://${req.get('host')}` : '';
+      return res.json({ imageUrl: `${hostUrl}/uploads/${filename}` });
+    } catch {
+      return res.status(500).json({ message: 'Could not save uploaded image.' });
+    }
   });
 });
 
@@ -393,7 +447,7 @@ router.post('/products', async (req, res) => {
       price: numPrice,
       description: sanitizeText(description, 400),
       weight: sanitizeText(weight || '500g', 60),
-      image: sanitizeText(image || '/products/belgian-truffle-cake.jpg', 300),
+      image: sanitizeImageUrl(image, '/products/belgian-truffle-cake.jpg'),
       tags: Array.isArray(tags) ? tags.map((t) => sanitizeText(t, 30)) : ['Eggless'],
       badge: badge ? sanitizeText(badge, 30) : null,
       inStock: inStock !== false,
@@ -423,7 +477,7 @@ router.put('/products/:id', async (req, res) => {
     updates.longDescription = updates.description;
   }
   if (weight !== undefined) updates.weight = sanitizeText(weight, 60);
-  if (image !== undefined) updates.image = sanitizeText(image, 300);
+  if (image !== undefined) updates.image = sanitizeImageUrl(image, '/products/belgian-truffle-cake.jpg');
   if (Array.isArray(tags)) updates.tags = tags.map((t) => sanitizeText(t, 30));
   if (badge !== undefined) updates.badge = badge ? sanitizeText(badge, 30) : null;
   if (typeof inStock === 'boolean') updates.inStock = inStock;

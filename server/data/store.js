@@ -1,14 +1,35 @@
 import fs from 'fs';
 import path from 'path';
 import crypto from 'crypto';
+import mongoose from 'mongoose';
 import { fileURLToPath } from 'url';
+import connectDB from '../config/db.js';
 import { TRACKING_CONFIG } from '../config/trackingConfig.js';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
-const dbFilePath = path.join(__dirname, 'db.json');
-const lockoutsFilePath = path.join(__dirname, 'tracking-lockouts.json');
+export const isServerlessRuntime = Boolean(
+  process.env.VERCEL || process.env.AWS_LAMBDA_FUNCTION_NAME || process.env.NOW_REGION
+);
+const seedDbFilePath = path.join(__dirname, 'db.json');
+const writableDataDir = isServerlessRuntime ? '/tmp/bakersden-data' : __dirname;
+const dbFilePath = isServerlessRuntime
+  ? path.join(writableDataDir, 'db.json')
+  : seedDbFilePath;
+const lockoutsFilePath = path.join(writableDataDir, 'tracking-lockouts.json');
 const backupsDirPath = path.join(__dirname, 'backups');
 const MAX_STARTUP_BACKUPS = 5;
+
+const storeSnapshotSchema = new mongoose.Schema(
+  {
+    key: { type: String, required: true, unique: true },
+    state: { type: mongoose.Schema.Types.Mixed, required: true },
+    lockouts: { type: mongoose.Schema.Types.Mixed, default: {} },
+  },
+  { timestamps: true }
+);
+
+const StoreSnapshot =
+  mongoose.models.StoreSnapshot || mongoose.model('StoreSnapshot', storeSnapshotSchema);
 
 // Safe uppercase alphabet excluding look-alike chars (0/O, 1/I/L)
 const SAFE_ALPHABET = 'ABCDEFGHJKMNPQRSTUVWXYZ23456789';
@@ -77,12 +98,43 @@ export function timingSafePhoneLast4Match(order, rawLast4) {
   return Boolean(expected) && equal;
 }
 
-// In-process async mutex queue to serialize read-check-write store mutations
+// In-process async mutex queue to serialize read-check-write store mutations + Mongo sync
 let storeQueue = Promise.resolve();
+let mongoLoaded = false;
+let mongoLoadPromise = null;
+let storeDirty = false;
+let lockoutsDirty = false;
+
+async function flushRemoteStoreIfNeeded() {
+  if (!storeDirty && !lockoutsDirty) return;
+  if (!process.env.MONGO_URI) {
+    storeDirty = false;
+    lockoutsDirty = false;
+    return;
+  }
+  const connected = await connectDB();
+  if (!connected) return;
+  await StoreSnapshot.findOneAndUpdate(
+    { key: 'bakersden_store' },
+    { key: 'bakersden_store', state, lockouts: trackingLockouts },
+    { upsert: true }
+  );
+  storeDirty = false;
+  lockoutsDirty = false;
+}
+
 export function withStoreLock(fn) {
   const run = storeQueue.then(
-    () => fn(),
-    () => fn()
+    async () => {
+      const res = await fn();
+      await flushRemoteStoreIfNeeded();
+      return res;
+    },
+    async () => {
+      const res = await fn();
+      await flushRemoteStoreIfNeeded();
+      return res;
+    }
   );
   storeQueue = run.catch(() => {});
   return run;
@@ -693,7 +745,8 @@ function loadLockoutsFile() {
 }
 
 function saveLockoutsFile(lockouts) {
-  fs.mkdirSync(__dirname, { recursive: true });
+  lockoutsDirty = true;
+  fs.mkdirSync(writableDataDir, { recursive: true });
   const tmpPath = `${lockoutsFilePath}.tmp-${process.pid}-${crypto.randomBytes(4).toString('hex')}`;
   try {
     fs.writeFileSync(tmpPath, JSON.stringify(lockouts, null, 2), 'utf8');
@@ -704,33 +757,51 @@ function saveLockoutsFile(lockouts) {
     } catch {
       // ignore
     }
-    throw new Error(`Could not persist tracking lockouts: ${err.message}`);
+    if (!isServerlessRuntime) {
+      throw new Error(`Could not persist tracking lockouts: ${err.message}`);
+    }
   }
 }
 
+function parseStorePayload(raw) {
+  const parsed = JSON.parse(raw);
+  return {
+    products: Array.isArray(parsed.products) ? parsed.products : INITIAL_PRODUCTS,
+    orders: Array.isArray(parsed.orders) ? parsed.orders : INITIAL_ORDERS,
+    customOrders: Array.isArray(parsed.customOrders)
+      ? parsed.customOrders
+      : INITIAL_CUSTOM_ORDERS,
+    messages: Array.isArray(parsed.messages) ? parsed.messages : INITIAL_MESSAGES,
+    trackingLockouts:
+      parsed.trackingLockouts && typeof parsed.trackingLockouts === 'object'
+        ? parsed.trackingLockouts
+        : {},
+    shopFreshConfig:
+      parsed.shopFreshConfig && typeof parsed.shopFreshConfig === 'object'
+        ? { ...INITIAL_SHOP_FRESH_CONFIG, ...parsed.shopFreshConfig }
+        : { ...INITIAL_SHOP_FRESH_CONFIG },
+    orderSequence: Number(parsed.orderSequence) || 20260015,
+  };
+}
+
 function loadStore() {
-  if (fs.existsSync(dbFilePath)) {
+  const readSourcePath = fs.existsSync(dbFilePath)
+    ? dbFilePath
+    : fs.existsSync(seedDbFilePath)
+      ? seedDbFilePath
+      : null;
+
+  if (readSourcePath) {
     try {
-      const raw = fs.readFileSync(dbFilePath, 'utf8');
-      createStartupBackupIfNeeded(raw);
-      const parsed = JSON.parse(raw);
-      return {
-        products: Array.isArray(parsed.products) ? parsed.products : INITIAL_PRODUCTS,
-        orders: Array.isArray(parsed.orders) ? parsed.orders : INITIAL_ORDERS,
-        customOrders: Array.isArray(parsed.customOrders)
-          ? parsed.customOrders
-          : INITIAL_CUSTOM_ORDERS,
-        messages: Array.isArray(parsed.messages) ? parsed.messages : INITIAL_MESSAGES,
-        trackingLockouts:
-          parsed.trackingLockouts && typeof parsed.trackingLockouts === 'object'
-            ? parsed.trackingLockouts
-            : {},
-        shopFreshConfig:
-          parsed.shopFreshConfig && typeof parsed.shopFreshConfig === 'object'
-            ? { ...INITIAL_SHOP_FRESH_CONFIG, ...parsed.shopFreshConfig }
-            : { ...INITIAL_SHOP_FRESH_CONFIG },
-        orderSequence: Number(parsed.orderSequence) || 20260015,
-      };
+      const raw = fs.readFileSync(readSourcePath, 'utf8');
+      if (!isServerlessRuntime) {
+        createStartupBackupIfNeeded(raw);
+      }
+      const parsed = parseStorePayload(raw);
+      if (isServerlessRuntime && readSourcePath !== dbFilePath) {
+        saveStore(parsed);
+      }
+      return parsed;
     } catch {
       // Fall back to default if db.json is corrupted
     }
@@ -749,7 +820,8 @@ function loadStore() {
 }
 
 function saveStore(data) {
-  fs.mkdirSync(__dirname, { recursive: true });
+  storeDirty = true;
+  fs.mkdirSync(writableDataDir, { recursive: true });
   const tmpFilePath = `${dbFilePath}.tmp-${process.pid}-${crypto.randomBytes(4).toString('hex')}`;
   try {
     fs.writeFileSync(tmpFilePath, JSON.stringify(data, null, 2), 'utf8');
@@ -760,14 +832,52 @@ function saveStore(data) {
     } catch {
       // ignore cleanup error
     }
-    throw new Error(`Failed to persist db.json atomically: ${err.message}`);
+    if (!isServerlessRuntime) {
+      throw new Error(`Failed to persist db.json atomically: ${err.message}`);
+    }
   }
 }
 
 let trackingLockouts = loadLockoutsFile();
 const state = loadStore();
+storeDirty = false;
+lockoutsDirty = false;
 
 export const store = {
+  async ensureLoaded() {
+    if (mongoLoaded || !process.env.MONGO_URI) {
+      mongoLoaded = true;
+      return;
+    }
+    if (!mongoLoadPromise) {
+      mongoLoadPromise = (async () => {
+        const connected = await connectDB();
+        if (!connected) {
+          mongoLoaded = true;
+          return;
+        }
+        const doc = await StoreSnapshot.findOne({ key: 'bakersden_store' }).lean();
+        if (doc?.state && typeof doc.state === 'object') {
+          Object.assign(state, doc.state);
+          if (doc.lockouts && typeof doc.lockouts === 'object') {
+            trackingLockouts = doc.lockouts;
+          }
+        } else {
+          await StoreSnapshot.findOneAndUpdate(
+            { key: 'bakersden_store' },
+            { key: 'bakersden_store', state, lockouts: trackingLockouts },
+            { upsert: true }
+          );
+        }
+        mongoLoaded = true;
+      })().catch((err) => {
+        mongoLoadPromise = null;
+        console.warn('Remote store hydration skipped:', err.message);
+      });
+    }
+    await mongoLoadPromise;
+  },
+
   getProducts() {
     return state.products;
   },
