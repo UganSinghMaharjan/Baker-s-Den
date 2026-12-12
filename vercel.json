@@ -62,9 +62,64 @@
       }
     },
     {
-      "source": "/(.*)",
+      "source": "/assets/(.*)",
       "destination": {
         "service": "client"
+      }
+    },
+    {
+      "source": "/products/(.*)",
+      "destination": {
+        "service": "client"
+      }
+    },
+    {
+      "source": "/sponges/(.*)",
+      "destination": {
+        "service": "client"
+      }
+    },
+    {
+      "source": "/team/(.*)",
+      "destination": {
+        "service": "client"
+      }
+    },
+    {
+      "source": "/logo.png",
+      "destination": {
+        "service": "client"
+      }
+    },
+    {
+      "source": "/favicon.svg",
+      "destination": {
+        "service": "client"
+      }
+    },
+    {
+      "source": "/icons.svg",
+      "destination": {
+        "service": "client"
+      }
+    },
+    {
+      "source": "/bakery-watermark.png",
+      "destination": {
+        "service": "client"
+      }
+    },
+    {
+      "source": "/index.html",
+      "destination": {
+        "service": "client"
+      }
+    },
+    {
+      "source": "/(.*)",
+      "destination": {
+        "service": "client",
+        "path": "/index.html"
       }
     }
   ]
