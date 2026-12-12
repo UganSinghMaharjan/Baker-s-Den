@@ -1,26 +1,47 @@
-import { useState, useEffect } from 'react'
+import { useState, useEffect, lazy, Suspense } from 'react'
 import { BrowserRouter, Routes, Route, useLocation } from 'react-router-dom'
 import { AuthProvider } from './context/AuthContext'
 import { ShopProvider } from './context/ShopContext'
 import Navbar from './components/Navbar'
-import AdminRoute from './components/AdminRoute'
-import AdminLayout from './components/AdminLayout'
-import Home from './pages/Home'
 import Shop from './pages/Shop'
-import About from './pages/About'
-import Contact from './pages/Contact'
-import Cart from './pages/Cart'
-import Checkout from './pages/Checkout'
-import OrderSuccess from './pages/OrderSuccess'
-import TrackOrder from './pages/TrackOrder'
-import Orders from './pages/Orders'
-import AdminLogin from './pages/admin/AdminLogin'
-import AdminDashboard from './pages/admin/AdminDashboard'
-import AdminOrders from './pages/admin/AdminOrders'
-import AdminCustomOrders from './pages/admin/AdminCustomOrders'
-import AdminProducts from './pages/admin/AdminProducts'
-import AdminShopFresh from './pages/admin/AdminShopFresh'
-import AdminMessages from './pages/admin/AdminMessages'
+
+const AdminRoute = lazy(() => import('./components/AdminRoute'))
+const AdminLayout = lazy(() => import('./components/AdminLayout'))
+const Home = lazy(() => import('./pages/Home'))
+const About = lazy(() => import('./pages/About'))
+const Contact = lazy(() => import('./pages/Contact'))
+const Cart = lazy(() => import('./pages/Cart'))
+const Checkout = lazy(() => import('./pages/Checkout'))
+const OrderSuccess = lazy(() => import('./pages/OrderSuccess'))
+const TrackOrder = lazy(() => import('./pages/TrackOrder'))
+const Orders = lazy(() => import('./pages/Orders'))
+const AdminLogin = lazy(() => import('./pages/admin/AdminLogin'))
+const AdminDashboard = lazy(() => import('./pages/admin/AdminDashboard'))
+const AdminOrders = lazy(() => import('./pages/admin/AdminOrders'))
+const AdminCustomOrders = lazy(() => import('./pages/admin/AdminCustomOrders'))
+const AdminProducts = lazy(() => import('./pages/admin/AdminProducts'))
+const AdminShopFresh = lazy(() => import('./pages/admin/AdminShopFresh'))
+const AdminMessages = lazy(() => import('./pages/admin/AdminMessages'))
+
+function RouteFallback() {
+  return (
+    <div
+      role="status"
+      aria-live="polite"
+      className="min-h-[60vh] flex flex-col items-center justify-center px-4 py-16"
+      style={{ backgroundColor: 'var(--bg-cream)' }}
+    >
+      <div
+        className="w-9 h-9 rounded-full border-2 border-t-transparent animate-spin"
+        style={{ borderColor: 'var(--accent-terracotta)', borderTopColor: 'transparent' }}
+        aria-hidden="true"
+      />
+      <p className="mt-3 text-xs font-medium" style={{ color: 'var(--text-muted)' }}>
+        Loading&hellip;
+      </p>
+    </div>
+  )
+}
 
 function ScrollToTop() {
   const { pathname } = useLocation()
@@ -94,34 +115,40 @@ function AppShell() {
         <Route path="/shop" element={<Shop />} />
         <Route
           path="/custom-cakes"
-          element={<Home onQuantityChange={setCustomCartCount} />}
+          element={
+            <Suspense fallback={<RouteFallback />}>
+              <Home onQuantityChange={setCustomCartCount} />
+            </Suspense>
+          }
         />
-        <Route path="/about" element={<About />} />
-        <Route path="/contact" element={<Contact />} />
-        <Route path="/cart" element={<Cart />} />
-        <Route path="/checkout" element={<Checkout />} />
-        <Route path="/order-success/:orderId" element={<OrderSuccess />} />
-        <Route path="/orders" element={<Orders />} />
-        <Route path="/track" element={<TrackOrder />} />
-        <Route path="/track/:orderId" element={<TrackOrder />} />
-        <Route path="/track-order" element={<TrackOrder />} />
+        <Route path="/about" element={<Suspense fallback={<RouteFallback />}><About /></Suspense>} />
+        <Route path="/contact" element={<Suspense fallback={<RouteFallback />}><Contact /></Suspense>} />
+        <Route path="/cart" element={<Suspense fallback={<RouteFallback />}><Cart /></Suspense>} />
+        <Route path="/checkout" element={<Suspense fallback={<RouteFallback />}><Checkout /></Suspense>} />
+        <Route path="/order-success/:orderId" element={<Suspense fallback={<RouteFallback />}><OrderSuccess /></Suspense>} />
+        <Route path="/orders" element={<Suspense fallback={<RouteFallback />}><Orders /></Suspense>} />
+        <Route path="/track" element={<Suspense fallback={<RouteFallback />}><TrackOrder /></Suspense>} />
+        <Route path="/track/:orderId" element={<Suspense fallback={<RouteFallback />}><TrackOrder /></Suspense>} />
+        <Route path="/track-order" element={<Suspense fallback={<RouteFallback />}><TrackOrder /></Suspense>} />
 
         {/* Staff-Only Admin Routes (Own Layout, No Customer Navbar/Footer) */}
-        <Route path="/admin/login" element={<AdminLogin />} />
+        <Route path="/admin/login" element={<Suspense fallback={<RouteFallback />}><AdminLogin /></Suspense>} />
         <Route
           path="/admin"
           element={
-            <AdminRoute>
-              <AdminLayout />
-            </AdminRoute>
+            <Suspense fallback={<RouteFallback />}>
+              <AdminRoute>
+                <AdminLayout />
+              </AdminRoute>
+            </Suspense>
           }
         >
-          <Route index element={<AdminDashboard />} />
-          <Route path="orders" element={<AdminOrders />} />
-          <Route path="custom-orders" element={<AdminCustomOrders />} />
-          <Route path="products" element={<AdminProducts />} />
-          <Route path="shop-fresh" element={<AdminShopFresh />} />
-          <Route path="messages" element={<AdminMessages />} />
+          <Route index element={<Suspense fallback={<RouteFallback />}><AdminDashboard /></Suspense>} />
+          <Route path="orders" element={<Suspense fallback={<RouteFallback />}><AdminOrders /></Suspense>} />
+          <Route path="custom-orders" element={<Suspense fallback={<RouteFallback />}><AdminCustomOrders /></Suspense>} />
+          <Route path="products" element={<Suspense fallback={<RouteFallback />}><AdminProducts /></Suspense>} />
+          <Route path="shop-fresh" element={<Suspense fallback={<RouteFallback />}><AdminShopFresh /></Suspense>} />
+          <Route path="messages" element={<Suspense fallback={<RouteFallback />}><AdminMessages /></Suspense>} />
         </Route>
       </Routes>
     </>
