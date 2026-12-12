@@ -1283,6 +1283,17 @@
   ],
   "coupons": [
     {
+      "id": "cpn-2026-12-12-899efb",
+      "code": "BAKE-QMWP",
+      "date": "2026-12-12",
+      "discountType": "percent",
+      "discountValue": 10,
+      "maxDiscount": null,
+      "usageLimit": 3,
+      "createdAt": "2026-12-12T15:39:20.781Z",
+      "expiresAt": "2026-12-12T18:14:59.999Z"
+    },
+    {
       "id": "cpn-2026-12-10-b83c6a",
       "code": "BAKE-3W8X",
       "date": "2026-12-10",
