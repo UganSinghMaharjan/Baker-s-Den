@@ -5,7 +5,7 @@ import path from 'path';
 import { fileURLToPath } from 'url';
 import orderRoutes from './routes/orderRoutes.js';
 import adminRoutes from './routes/adminRoutes.js';
-import { securityHeaders } from './middleware/auth.js';
+import { securityHeaders, isProductionRuntime } from './middleware/auth.js';
 import { store, isServerlessRuntime } from './data/store.js';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
@@ -15,7 +15,7 @@ app.set('trust proxy', 1);
 let initPromise = null;
 export async function initServerApp() {
   if (!initPromise) {
-    initPromise = store.ensureLoaded().catch((err) => {
+    initPromise = store.ensureLoaded({ checkRemote: true }).catch((err) => {
       initPromise = null;
       console.warn('Store initialization warning:', err.message);
     });
@@ -31,17 +31,21 @@ const configuredOrigins = String(process.env.CLIENT_ORIGIN || '')
 const allowedOrigins = [
   ...configuredOrigins,
   ...(process.env.VERCEL_URL ? [`https://${process.env.VERCEL_URL}`] : []),
+  ...(process.env.VERCEL_BRANCH_URL ? [`https://${process.env.VERCEL_BRANCH_URL}`] : []),
   ...(process.env.VERCEL_PROJECT_PRODUCTION_URL
     ? [`https://${process.env.VERCEL_PROJECT_PRODUCTION_URL}`]
     : []),
-  'http://localhost:5173',
-  'http://127.0.0.1:5173',
-  'http://localhost:6103',
-  'http://127.0.0.1:6103',
+  ...(!isProductionRuntime()
+    ? [
+        'http://localhost:5173',
+        'http://127.0.0.1:5173',
+        'http://localhost:6103',
+        'http://127.0.0.1:6103',
+      ]
+    : []),
 ];
 
 const localOriginPattern = /^https?:\/\/(localhost|127\.0\.0\.1)(:\d+)?$/;
-const vercelPreviewPattern = /^https:\/\/[a-z0-9-]+\.vercel\.app$/i;
 
 app.use(securityHeaders);
 app.use(
@@ -50,8 +54,7 @@ app.use(
       if (
         !origin ||
         allowedOrigins.includes(origin) ||
-        localOriginPattern.test(origin) ||
-        (Boolean(process.env.VERCEL) && vercelPreviewPattern.test(origin))
+        (!isProductionRuntime() && localOriginPattern.test(origin))
       ) {
         return callback(null, true);
       }
@@ -74,7 +77,7 @@ if (!isServerlessRuntime) {
 }
 
 app.use('/api', async (_req, _res, next) => {
-  await initServerApp();
+  await store.ensureLoaded({ checkRemote: true });
   next();
 });
 

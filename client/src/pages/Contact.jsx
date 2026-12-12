@@ -87,7 +87,7 @@ export default function Contact() {
     const apiUrl = getApiBaseUrl()
 
     try {
-      await axios.post(`${apiUrl}/contact`, payload, { timeout: 1800 })
+      await axios.post(`${apiUrl}/contact`, payload, { timeout: 10000 })
     } catch {
       // Fallback to in-memory confirmation with WhatsApp/mailto links when backend is offline
     }

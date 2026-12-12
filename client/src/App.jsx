@@ -15,6 +15,7 @@ const Checkout = lazy(() => import('./pages/Checkout'))
 const OrderSuccess = lazy(() => import('./pages/OrderSuccess'))
 const TrackOrder = lazy(() => import('./pages/TrackOrder'))
 const Orders = lazy(() => import('./pages/Orders'))
+const NotFound = lazy(() => import('./pages/NotFound'))
 const AdminLogin = lazy(() => import('./pages/admin/AdminLogin'))
 const AdminDashboard = lazy(() => import('./pages/admin/AdminDashboard'))
 const AdminOrders = lazy(() => import('./pages/admin/AdminOrders'))
@@ -150,6 +151,7 @@ function AppShell() {
           <Route path="shop-fresh" element={<Suspense fallback={<RouteFallback />}><AdminShopFresh /></Suspense>} />
           <Route path="messages" element={<Suspense fallback={<RouteFallback />}><AdminMessages /></Suspense>} />
         </Route>
+        <Route path="*" element={<Suspense fallback={<RouteFallback />}><NotFound /></Suspense>} />
       </Routes>
     </>
   )

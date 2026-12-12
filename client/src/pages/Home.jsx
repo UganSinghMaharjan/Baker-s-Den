@@ -506,7 +506,7 @@ export default function Home({ onQuantityChange }) {
     let serverOrder = null
     try {
       const [apiRes] = await Promise.all([
-        axios.post(`${apiUrl}/orders`, payload, { timeout: 2000 }).catch(() => null),
+        axios.post(`${apiUrl}/orders`, payload, { timeout: 10000 }).catch(() => null),
         minLoaderDelay,
       ])
       if (apiRes?.data?.order) {

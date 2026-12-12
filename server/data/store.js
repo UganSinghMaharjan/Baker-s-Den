@@ -22,6 +22,7 @@ const MAX_STARTUP_BACKUPS = 5;
 const storeSnapshotSchema = new mongoose.Schema(
   {
     key: { type: String, required: true, unique: true },
+    revision: { type: Number, default: 1 },
     state: { type: mongoose.Schema.Types.Mixed, required: true },
     lockouts: { type: mongoose.Schema.Types.Mixed, default: {} },
   },
@@ -98,12 +99,55 @@ export function timingSafePhoneLast4Match(order, rawLast4) {
   return Boolean(expected) && equal;
 }
 
-// In-process async mutex queue to serialize read-check-write store mutations + Mongo sync
+// In-process async mutex queue + revision-guarded MongoDB sync for multi-instance serverless safety
 let storeQueue = Promise.resolve();
 let mongoLoaded = false;
-let mongoLoadPromise = null;
+let loadedRevision = 1;
 let storeDirty = false;
 let lockoutsDirty = false;
+
+async function syncFromRemote({ checkRemote = false } = {}) {
+  if (!process.env.MONGO_URI) {
+    mongoLoaded = true;
+    return;
+  }
+  const connected = await connectDB();
+  if (!connected) {
+    mongoLoaded = true;
+    return;
+  }
+
+  if (mongoLoaded && checkRemote) {
+    const meta = await StoreSnapshot.findOne(
+      { key: 'bakersden_store' },
+      { revision: 1 }
+    ).lean();
+    const remoteRev = Number(meta?.revision) || 1;
+    if (meta && remoteRev === loadedRevision) {
+      return;
+    }
+  }
+
+  const doc = await StoreSnapshot.findOne({ key: 'bakersden_store' }).lean();
+  if (doc?.state && typeof doc.state === 'object') {
+    Object.assign(state, doc.state);
+    if (doc.lockouts && typeof doc.lockouts === 'object') {
+      trackingLockouts = doc.lockouts;
+    }
+    loadedRevision = Number(doc.revision) || 1;
+  } else {
+    const created = await StoreSnapshot.findOneAndUpdate(
+      { key: 'bakersden_store' },
+      { $setOnInsert: { key: 'bakersden_store', revision: 1, state, lockouts: trackingLockouts } },
+      { upsert: true, new: true }
+    ).lean();
+    if (created?.state && typeof created.state === 'object') {
+      Object.assign(state, created.state);
+      loadedRevision = Number(created.revision) || 1;
+    }
+  }
+  mongoLoaded = true;
+}
 
 async function flushRemoteStoreIfNeeded() {
   if (!storeDirty && !lockoutsDirty) return;
@@ -114,28 +158,34 @@ async function flushRemoteStoreIfNeeded() {
   }
   const connected = await connectDB();
   if (!connected) return;
-  await StoreSnapshot.findOneAndUpdate(
-    { key: 'bakersden_store' },
-    { key: 'bakersden_store', state, lockouts: trackingLockouts },
-    { upsert: true }
-  );
+
+  const updated = await StoreSnapshot.findOneAndUpdate(
+    { key: 'bakersden_store', revision: loadedRevision },
+    { $set: { state, lockouts: trackingLockouts }, $inc: { revision: 1 } },
+    { new: true }
+  ).lean();
+
+  if (!updated) {
+    await syncFromRemote({ checkRemote: false });
+    const err = new Error('Concurrent storefront update detected; please retry.');
+    err.status = 409;
+    err.code = 'CONCURRENT_STORE_UPDATE';
+    throw err;
+  }
+
+  loadedRevision = Number(updated.revision) || loadedRevision + 1;
   storeDirty = false;
   lockoutsDirty = false;
 }
 
 export function withStoreLock(fn) {
-  const run = storeQueue.then(
-    async () => {
-      const res = await fn();
-      await flushRemoteStoreIfNeeded();
-      return res;
-    },
-    async () => {
-      const res = await fn();
-      await flushRemoteStoreIfNeeded();
-      return res;
-    }
-  );
+  const execute = async () => {
+    await syncFromRemote({ checkRemote: true });
+    const res = await fn();
+    await flushRemoteStoreIfNeeded();
+    return res;
+  };
+  const run = storeQueue.then(execute, execute);
   storeQueue = run.catch(() => {});
   return run;
 }
@@ -844,38 +894,12 @@ storeDirty = false;
 lockoutsDirty = false;
 
 export const store = {
-  async ensureLoaded() {
-    if (mongoLoaded || !process.env.MONGO_URI) {
-      mongoLoaded = true;
-      return;
+  async ensureLoaded(options = {}) {
+    try {
+      await syncFromRemote({ checkRemote: Boolean(options.checkRemote) });
+    } catch (err) {
+      console.warn('Remote store hydration skipped:', err.message);
     }
-    if (!mongoLoadPromise) {
-      mongoLoadPromise = (async () => {
-        const connected = await connectDB();
-        if (!connected) {
-          mongoLoaded = true;
-          return;
-        }
-        const doc = await StoreSnapshot.findOne({ key: 'bakersden_store' }).lean();
-        if (doc?.state && typeof doc.state === 'object') {
-          Object.assign(state, doc.state);
-          if (doc.lockouts && typeof doc.lockouts === 'object') {
-            trackingLockouts = doc.lockouts;
-          }
-        } else {
-          await StoreSnapshot.findOneAndUpdate(
-            { key: 'bakersden_store' },
-            { key: 'bakersden_store', state, lockouts: trackingLockouts },
-            { upsert: true }
-          );
-        }
-        mongoLoaded = true;
-      })().catch((err) => {
-        mongoLoadPromise = null;
-        console.warn('Remote store hydration skipped:', err.message);
-      });
-    }
-    await mongoLoadPromise;
   },
 
   getProducts() {

@@ -79,7 +79,29 @@ function hasValidImageMagicBytes(buf) {
 }
 
 function cleanupLocalUploadIfUnused(imageUrl) {
-  if (isServerlessRuntime || !imageUrl || typeof imageUrl !== 'string') return;
+  if (!imageUrl || typeof imageUrl !== 'string') return;
+
+  // Clean up orphaned Vercel Blob images when BLOB_READ_WRITE_TOKEN is configured
+  const blobToken = String(process.env.BLOB_READ_WRITE_TOKEN || '').trim();
+  if (blobToken && /^https:\/\/[^/]*blob\.vercel-storage\.com\//i.test(imageUrl)) {
+    const stillReferencedBlob = store
+      .getProducts()
+      .some((p) => String(p.image || '') === imageUrl);
+    if (!stillReferencedBlob) {
+      fetch('https://blob.vercel-storage.com/delete', {
+        method: 'POST',
+        headers: {
+          authorization: `Bearer ${blobToken}`,
+          'content-type': 'application/json',
+          'x-api-version': '7',
+        },
+        body: JSON.stringify({ urls: [imageUrl] }),
+      }).catch(() => {});
+    }
+    return;
+  }
+
+  if (isServerlessRuntime) return;
   const idx = imageUrl.indexOf('/uploads/');
   if (idx === -1) return;
   const filename = path.basename(imageUrl.slice(idx + '/uploads/'.length));
@@ -134,7 +156,7 @@ router.post('/login', loginRateLimiter, async (req, res) => {
     const rawPassword = String(req.body?.password || '');
 
     if (!rawEmail || !rawPassword) {
-      recordFailedLoginAttempt(req, rawEmail);
+      await recordFailedLoginAttempt(req, rawEmail);
       return res.status(401).json({ message: 'Invalid credentials' });
     }
 
@@ -152,11 +174,11 @@ router.post('/login', loginRateLimiter, async (req, res) => {
       : false;
 
     if (!emailMatch || !passwordMatch) {
-      recordFailedLoginAttempt(req, rawEmail);
+      await recordFailedLoginAttempt(req, rawEmail);
       return res.status(401).json({ message: 'Invalid credentials' });
     }
 
-    clearFailedLoginAttempts(req);
+    await clearFailedLoginAttempts(req);
 
     const token = jwt.sign(
       { email: adminCreds.email, role: 'admin' },
@@ -404,10 +426,10 @@ router.post('/upload', (req, res) => {
     }
 
     if (isServerlessRuntime) {
-      if (req.file.buffer.length > 1500 * 1024) {
+      if (req.file.buffer.length > 1000 * 1024) {
         return res.status(400).json({
           message:
-            'Image must be under 1.5MB on serverless without Vercel Blob configured.',
+            'Image must be under 1MB on serverless without BLOB_READ_WRITE_TOKEN configured.',
         });
       }
       const dataUri = `data:${req.file.mimetype};base64,${req.file.buffer.toString('base64')}`;

@@ -7,29 +7,11 @@ import {
   useCallback,
 } from 'react'
 import { PRODUCTS as FALLBACK_PRODUCTS } from '../data/products'
+import { DEFAULT_SHOP_FRESH_CONFIG } from '../data/shopFreshDefaults'
 import { MAX_QTY_PER_ITEM } from '../services/paymentService'
 import api from '../services/api'
 
 const ShopContext = createContext(null)
-
-export const DEFAULT_SHOP_FRESH_CONFIG = {
-  navBadgeText: 'Fresh',
-  showNavBadge: true,
-  heroBadgeText: 'Daily Hearth & Patisserie Drops',
-  heroTitleLead: 'Fresh from Our',
-  heroTitleAccent: 'Oven.',
-  heroSubtitle:
-    'Small-batch signature cakes, 48-hour laminated pastries, and wild-fermented sourdough loaves crafted fresh every morning for same-day pickup or chilled courier delivery.',
-  heroCtaText: 'Order a Custom Cake',
-  announcementText: '',
-  showAnnouncement: false,
-  defaultSort: 'popular',
-  bottomBannerEyebrow: 'Bespoke Cake Atelier',
-  bottomBannerTitle: "Can't find what you want? Order a custom cake.",
-  bottomBannerSubtitle:
-    'Design your celebration centerpiece from scratch—choose round, heart Lambeth, or banquet rectangle silhouettes, heirloom sponges, botanical compotes, and hand-piped inscriptions.',
-  bottomBannerCtaText: 'Build Your Custom Cake',
-}
 
 const INITIAL_CART = [
   {
@@ -92,7 +74,7 @@ export function ShopProvider({ children }) {
 
   const refreshProducts = useCallback(async () => {
     try {
-      const res = await api.get('/products', { timeout: 2500 })
+      const res = await api.get('/products', { timeout: 10000 })
       if (Array.isArray(res.data?.products) && res.data.products.length > 0) {
         setProducts(res.data.products)
         return res.data.products
@@ -105,7 +87,7 @@ export function ShopProvider({ children }) {
 
   const refreshShopFresh = useCallback(async () => {
     try {
-      const res = await api.get('/shop-fresh', { timeout: 2500 })
+      const res = await api.get('/shop-fresh', { timeout: 10000 })
       if (res.data?.config && typeof res.data.config === 'object') {
         const merged = { ...DEFAULT_SHOP_FRESH_CONFIG, ...res.data.config }
         setShopFreshConfig(merged)
@@ -118,9 +100,29 @@ export function ShopProvider({ children }) {
   }, [])
 
   useEffect(() => {
-    refreshProducts()
-    refreshShopFresh()
-  }, [refreshProducts, refreshShopFresh])
+    let active = true
+    api
+      .get('/products', { timeout: 10000 })
+      .then((res) => {
+        if (active && Array.isArray(res.data?.products) && res.data.products.length > 0) {
+          setProducts(res.data.products)
+        }
+      })
+      .catch(() => {})
+
+    api
+      .get('/shop-fresh', { timeout: 10000 })
+      .then((res) => {
+        if (active && res.data?.config && typeof res.data.config === 'object') {
+          setShopFreshConfig({ ...DEFAULT_SHOP_FRESH_CONFIG, ...res.data.config })
+        }
+      })
+      .catch(() => {})
+
+    return () => {
+      active = false
+    }
+  }, [])
 
   const [cartItems, setCartItems] = useState(() => {
     try {

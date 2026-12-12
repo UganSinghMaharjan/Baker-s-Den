@@ -81,12 +81,13 @@ export default function TrackOrder() {
 
   useEffect(() => {
     const paramId = routeCode || searchParams.get('id') || searchParams.get('orderId') || ''
-    if (paramId) {
+    if (!paramId) return undefined
+    const timer = window.setTimeout(() => {
       setCodeInput(paramId)
       setLegacyUrlWarning(isLegacyOrderOrTrackFormat(paramId))
-      // Move focus to the 4-digit phone field when link/QR prefills tracking code
-      window.setTimeout(() => phoneLast4Ref.current?.focus(), 60)
-    }
+      phoneLast4Ref.current?.focus()
+    }, 0)
+    return () => window.clearTimeout(timer)
   }, [routeCode, searchParams])
 
   const performTrackLookup = useCallback(

@@ -1,7 +1,8 @@
 import { useState, useEffect, useMemo } from 'react'
 import { Link } from 'react-router-dom'
 import api from '../../services/api'
-import { useShop, DEFAULT_SHOP_FRESH_CONFIG } from '../../context/ShopContext'
+import { useShop } from '../../context/ShopContext'
+import { DEFAULT_SHOP_FRESH_CONFIG } from '../../data/shopFreshDefaults'
 import { CATEGORIES } from '../../data/products'
 
 const TABS = [

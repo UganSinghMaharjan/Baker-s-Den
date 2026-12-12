@@ -61,7 +61,7 @@ export function calculateOrderPricing(
 
 export async function checkBackendHealth() {
   try {
-    const res = await axios.get(`${getApiBase()}/health`, { timeout: 1800 })
+    const res = await axios.get(`${getApiBase()}/health`, { timeout: 6000 })
     return res.data?.status === 'ok'
   } catch {
     return false
@@ -214,7 +214,7 @@ export const paymentService = {
           items: items.map((i) => ({ id: i.id, quantity: i.quantity })),
           deliveryMethod,
         },
-        { timeout: 2500 }
+        { timeout: 10000 }
       )
       if (res.data?.totals) {
         return { ...res.data, source: 'server' }

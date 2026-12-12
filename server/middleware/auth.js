@@ -1,8 +1,40 @@
 import jwt from 'jsonwebtoken';
+import mongoose from 'mongoose';
 import fs from 'fs';
 import path from 'path';
 import { fileURLToPath } from 'url';
 import { TRACKING_CONFIG } from '../config/trackingConfig.js';
+
+const rateLimitSchema = new mongoose.Schema({
+  key: { type: String, required: true, unique: true },
+  count: { type: Number, default: 1 },
+  expiresAt: { type: Date, required: true, index: { expires: 0 } },
+});
+const RateLimitEntry =
+  mongoose.models.RateLimitEntry || mongoose.model('RateLimitEntry', rateLimitSchema);
+
+async function incrementDistributedRateLimit(bucket, ip, windowMs) {
+  if (!process.env.MONGO_URI || mongoose.connection.readyState !== 1) return null;
+  try {
+    const key = `${bucket}:${ip}`;
+    const now = new Date();
+    const doc = await RateLimitEntry.findOneAndUpdate(
+      { key, expiresAt: { $gt: now } },
+      { $inc: { count: 1 } },
+      { new: true }
+    ).lean();
+    if (doc) return doc;
+    const expiresAt = new Date(Date.now() + windowMs);
+    await RateLimitEntry.findOneAndUpdate(
+      { key },
+      { key, count: 1, expiresAt },
+      { upsert: true }
+    );
+    return { count: 1, expiresAt };
+  } catch {
+    return null;
+  }
+}
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const adminJsonPath = path.resolve(__dirname, '../data/admin.json');
@@ -83,9 +115,33 @@ export function getClientIp(req) {
   );
 }
 
-export function loginRateLimiter(req, res, next) {
+export async function loginRateLimiter(req, res, next) {
   const ip = getClientIp(req);
   const now = Date.now();
+  if (process.env.MONGO_URI && mongoose.connection.readyState === 1) {
+    try {
+      const existing = await RateLimitEntry.findOne({
+        key: `login:${ip}`,
+        expiresAt: { $gt: new Date(now) },
+      }).lean();
+      if (existing && existing.count >= MAX_ATTEMPTS) {
+        const minutesLeft = Math.max(
+          1,
+          Math.ceil((new Date(existing.expiresAt).getTime() - now) / 60000)
+        );
+        return res.status(429).json({
+          code: 'RATE_LIMITED',
+          message: `Too many failed sign-in attempts. Temporary lockout active—please try again in ${minutesLeft} ${
+            minutesLeft === 1 ? 'minute' : 'minutes'
+          }.`,
+        });
+      }
+      return next();
+    } catch {
+      // fall through to in-memory limiter
+    }
+  }
+
   if (loginAttemptsByIp.size > 500) {
     for (const [k, v] of loginAttemptsByIp.entries()) {
       if (now - v.firstAttemptAt > WINDOW_MS) loginAttemptsByIp.delete(k);
@@ -115,9 +171,18 @@ export function loginRateLimiter(req, res, next) {
   next();
 }
 
-export function recordFailedLoginAttempt(req, emailAttempted) {
+export async function recordFailedLoginAttempt(req, emailAttempted) {
   const ip = getClientIp(req);
   const now = Date.now();
+  const dist = await incrementDistributedRateLimit('login', ip, WINDOW_MS);
+  if (dist) {
+    console.warn(
+      `[SECURITY] Failed admin login attempt #${dist.count} from IP ${ip} for email "${
+        emailAttempted || 'unknown'
+      }" at ${new Date(now).toISOString()}`
+    );
+    return;
+  }
   const entry = loginAttemptsByIp.get(ip);
   const nextCount = entry && now - entry.firstAttemptAt <= WINDOW_MS ? entry.count + 1 : 1;
   loginAttemptsByIp.set(ip, {
@@ -131,9 +196,16 @@ export function recordFailedLoginAttempt(req, emailAttempted) {
   );
 }
 
-export function clearFailedLoginAttempts(req) {
+export async function clearFailedLoginAttempts(req) {
   const ip = getClientIp(req);
   loginAttemptsByIp.delete(ip);
+  if (process.env.MONGO_URI && mongoose.connection.readyState === 1) {
+    try {
+      await RateLimitEntry.deleteOne({ key: `login:${ip}` });
+    } catch {
+      // ignore cleanup error
+    }
+  }
 }
 
 export function resetAllRateLimits() {
@@ -145,9 +217,20 @@ const trackAttemptsByIp = new Map();
 const TRACK_MAX_ATTEMPTS = Number(TRACKING_CONFIG.ipMaxAttempts) || 10;
 const TRACK_WINDOW_MS = Number(TRACKING_CONFIG.ipWindowMs) || 60 * 1000;
 
-export function trackAndInvoiceRateLimiter(req, res, next) {
+export async function trackAndInvoiceRateLimiter(req, res, next) {
   const ip = getClientIp(req);
   const now = Date.now();
+  const dist = await incrementDistributedRateLimit('track', ip, TRACK_WINDOW_MS);
+  if (dist) {
+    if (dist.count > TRACK_MAX_ATTEMPTS) {
+      return res.status(429).json({
+        code: 'RATE_LIMITED',
+        message: 'Too many order lookup requests. Please wait a minute and try again.',
+      });
+    }
+    return next();
+  }
+
   const entry = trackAttemptsByIp.get(ip);
 
   // Prune expired IP entries occasionally so map stays bounded

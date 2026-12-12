@@ -10,7 +10,7 @@ export function AuthProvider({ children }) {
 
   const checkAdminSession = useCallback(async () => {
     try {
-      const res = await api.get('/admin/me', { timeout: 2500 })
+      const res = await api.get('/admin/me', { timeout: 10000 })
       if (res.data?.admin) {
         setAdmin(res.data.admin)
         return res.data.admin
@@ -26,6 +26,7 @@ export function AuthProvider({ children }) {
   }, [])
 
   useEffect(() => {
+    let active = true
     // Clear any legacy localStorage token artifacts from old template
     try {
       localStorage.removeItem('token')
@@ -33,8 +34,23 @@ export function AuthProvider({ children }) {
     } catch {
       // ignore
     }
-    checkAdminSession()
-  }, [checkAdminSession])
+    api
+      .get('/admin/me', { timeout: 10000 })
+      .then((res) => {
+        if (!active) return
+        setAdmin(res.data?.admin || null)
+      })
+      .catch(() => {
+        if (!active) return
+        setAdmin(null)
+      })
+      .finally(() => {
+        if (active) setIsCheckingAuth(false)
+      })
+    return () => {
+      active = false
+    }
+  }, [])
 
   // Auto-logout interceptor on 401 session expiry from protected /admin endpoints
   useEffect(() => {
