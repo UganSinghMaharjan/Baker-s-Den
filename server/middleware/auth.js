@@ -69,15 +69,23 @@ export function parseCookies(cookieHeader = '') {
   return cookies;
 }
 
+const BCRYPT_HASH_PATTERN = /^\$2[aby]\$\d{2}\$[./A-Za-z0-9]{53}$/;
+
 export function getConfiguredAdminCredentials() {
   // Check server/data/admin.json first (written by npm run create-admin), then process.env
   if (fs.existsSync(adminJsonPath)) {
     try {
       const parsed = JSON.parse(fs.readFileSync(adminJsonPath, 'utf8'));
       if (parsed.email && parsed.passwordHash) {
+        const fileHash = String(parsed.passwordHash);
+        if (!BCRYPT_HASH_PATTERN.test(fileHash)) {
+          console.warn(
+            '[SECURITY] Stored passwordHash in server/data/admin.json does not match a valid 60-character bcrypt hash format ($2a$/$2b$/$2y$).'
+          );
+        }
         return {
           email: String(parsed.email).trim().toLowerCase(),
-          passwordHash: String(parsed.passwordHash).trim(),
+          passwordHash: fileHash,
         };
       }
     } catch {
@@ -85,8 +93,15 @@ export function getConfiguredAdminCredentials() {
     }
   }
   const envEmail = (process.env.ADMIN_EMAIL || '').trim().toLowerCase();
-  const envHash = (process.env.ADMIN_PASSWORD_HASH || '').trim();
+  const envHash = typeof process.env.ADMIN_PASSWORD_HASH === 'string'
+    ? process.env.ADMIN_PASSWORD_HASH
+    : '';
   if (envEmail && envHash) {
+    if (!BCRYPT_HASH_PATTERN.test(envHash)) {
+      console.warn(
+        '[SECURITY] ADMIN_PASSWORD_HASH does not match a valid 60-character bcrypt hash format ($2a$/$2b$/$2y$). Check for plain text, surrounding quotes, or escaped/expanded $ characters in Vercel environment variables.'
+      );
+    }
     return { email: envEmail, passwordHash: envHash };
   }
   return null;
