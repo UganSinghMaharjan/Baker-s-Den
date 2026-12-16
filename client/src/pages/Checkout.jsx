@@ -468,7 +468,7 @@ export default function Checkout() {
             }
             setPaymentError(
               serverErr.response.data?.message ||
-                'Unable to place your order on the server. Please try again.'
+              'Unable to place your order on the server. Please try again.'
             )
             setIsSubmitting(false)
             return
@@ -485,7 +485,7 @@ export default function Checkout() {
               }
               setPaymentError(
                 retryErr.response.data?.message ||
-                  'Unable to place your order on the server. Please try again.'
+                'Unable to place your order on the server. Please try again.'
               )
               setIsSubmitting(false)
               return
@@ -585,8 +585,8 @@ export default function Checkout() {
       // Generate a fresh idempotency key for new order creations while keeping pendingOrder for retries
       setPaymentError(
         err.response?.data?.message ||
-          err.message ||
-          'Payment could not be completed. Your bag is intact—please retry.'
+        err.message ||
+        'Payment could not be completed. Your bag is intact—please retry.'
       )
     }
   }
@@ -618,7 +618,7 @@ export default function Checkout() {
       reject(
         new Error(
           err.response?.data?.message ||
-            'Simulated demo payment failed. Your bag is intact—you can retry payment.'
+          'Simulated demo payment failed. Your bag is intact—you can retry payment.'
         )
       )
     }
@@ -898,9 +898,8 @@ export default function Checkout() {
                     type="button"
                     onClick={() => setDeliveryMethod('delivery')}
                     aria-pressed={deliveryMethod === 'delivery'}
-                    className={`option-card p-4 text-left cursor-pointer ${
-                      deliveryMethod === 'delivery' ? 'is-selected' : ''
-                    }`}
+                    className={`option-card p-4 text-left cursor-pointer ${deliveryMethod === 'delivery' ? 'is-selected' : ''
+                      }`}
                   >
                     <div className="flex items-center justify-between mb-1">
                       <span className="font-serif-editorial text-lg font-bold">
@@ -925,9 +924,8 @@ export default function Checkout() {
                     type="button"
                     onClick={() => setDeliveryMethod('pickup')}
                     aria-pressed={deliveryMethod === 'pickup'}
-                    className={`option-card p-4 text-left cursor-pointer ${
-                      deliveryMethod === 'pickup' ? 'is-selected' : ''
-                    }`}
+                    className={`option-card p-4 text-left cursor-pointer ${deliveryMethod === 'pickup' ? 'is-selected' : ''
+                      }`}
                   >
                     <div className="flex items-center justify-between mb-1">
                       <span className="font-serif-editorial text-lg font-bold">
@@ -1168,11 +1166,10 @@ export default function Checkout() {
                                   setErrors((prev) => ({ ...prev, selectedSlot: undefined }))
                                 }
                               }}
-                              className={`w-full px-3.5 py-2.5 rounded-xl border text-xs flex items-center justify-between transition-all ${
-                                blocked
-                                  ? 'opacity-45 cursor-not-allowed'
-                                  : 'cursor-pointer'
-                              }`}
+                              className={`w-full px-3.5 py-2.5 rounded-xl border text-xs flex items-center justify-between transition-all ${blocked
+                                ? 'opacity-45 cursor-not-allowed'
+                                : 'cursor-pointer'
+                                }`}
                               style={{
                                 backgroundColor: active
                                   ? 'var(--accent-brown)'
