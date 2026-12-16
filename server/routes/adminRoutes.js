@@ -189,7 +189,7 @@ router.post('/login', loginRateLimiter, async (req, res) => {
     const isProd = isProductionRuntime();
     res.cookie(ADMIN_COOKIE_NAME, token, {
       httpOnly: true,
-      sameSite: 'strict',
+      sameSite: isProd ? 'none' : 'lax',
       secure: isProd,
       maxAge: TOKEN_TTL_SECONDS * 1000,
       path: '/',
@@ -208,10 +208,11 @@ router.post('/login', loginRateLimiter, async (req, res) => {
 
 // POST /api/admin/logout
 router.post('/logout', (_req, res) => {
+  const isProd = isProductionRuntime();
   res.clearCookie(ADMIN_COOKIE_NAME, {
     httpOnly: true,
-    sameSite: 'strict',
-    secure: isProductionRuntime(),
+    sameSite: isProd ? 'none' : 'lax',
+    secure: isProd,
     path: '/',
   });
   return res.json({ message: 'Signed out' });

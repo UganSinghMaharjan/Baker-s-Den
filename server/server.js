@@ -23,46 +23,54 @@ export async function initServerApp() {
   await initPromise;
 }
 
+const normalizeOrigin = (value) => String(value || '').trim().replace(/\/+$/, '');
+
 const configuredOrigins = String(process.env.CLIENT_ORIGIN || '')
   .split(',')
-  .map((s) => s.trim())
+  .map(normalizeOrigin)
   .filter(Boolean);
 
-const allowedOrigins = [
-  ...configuredOrigins,
-  ...(process.env.VERCEL_URL ? [`https://${process.env.VERCEL_URL}`] : []),
-  ...(process.env.VERCEL_BRANCH_URL ? [`https://${process.env.VERCEL_BRANCH_URL}`] : []),
-  ...(process.env.VERCEL_PROJECT_PRODUCTION_URL
-    ? [`https://${process.env.VERCEL_PROJECT_PRODUCTION_URL}`]
-    : []),
-  ...(!isProductionRuntime()
-    ? [
-        'http://localhost:5173',
-        'http://127.0.0.1:5173',
-        'http://localhost:6103',
-        'http://127.0.0.1:6103',
-      ]
-    : []),
-];
+const allowedOrigins = new Set(
+  [
+    'https://baker-s-den-client.vercel.app',
+    ...configuredOrigins,
+    ...(process.env.VERCEL_URL ? [`https://${process.env.VERCEL_URL}`] : []),
+    ...(process.env.VERCEL_BRANCH_URL ? [`https://${process.env.VERCEL_BRANCH_URL}`] : []),
+    ...(process.env.VERCEL_PROJECT_PRODUCTION_URL
+      ? [`https://${process.env.VERCEL_PROJECT_PRODUCTION_URL}`]
+      : []),
+    'http://localhost:5173',
+    'http://127.0.0.1:5173',
+    'http://localhost:6103',
+    'http://127.0.0.1:6103',
+  ].map(normalizeOrigin)
+);
 
 const localOriginPattern = /^https?:\/\/(localhost|127\.0\.0\.1)(:\d+)?$/;
 
+const corsOptions = {
+  origin(origin, callback) {
+    if (!origin) {
+      return callback(null, true);
+    }
+    const normalized = normalizeOrigin(origin);
+    if (
+      allowedOrigins.has(normalized) ||
+      (!isProductionRuntime() && localOriginPattern.test(normalized))
+    ) {
+      return callback(null, true);
+    }
+    return callback(new Error('Not allowed by CORS'));
+  },
+  credentials: true,
+  methods: ['GET', 'POST', 'PUT', 'PATCH', 'DELETE', 'OPTIONS'],
+  allowedHeaders: ['Content-Type', 'Authorization', 'X-Requested-With'],
+  optionsSuccessStatus: 204,
+};
+
 app.use(securityHeaders);
-app.use(
-  cors({
-    origin(origin, callback) {
-      if (
-        !origin ||
-        allowedOrigins.includes(origin) ||
-        (!isProductionRuntime() && localOriginPattern.test(origin))
-      ) {
-        return callback(null, true);
-      }
-      return callback(new Error('Not allowed by CORS'));
-    },
-    credentials: true,
-  })
-);
+app.use(cors(corsOptions));
+app.options('/{*splat}', cors(corsOptions));
 app.use(
   express.json({
     limit: '3mb',
