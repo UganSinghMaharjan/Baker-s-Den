@@ -25,8 +25,10 @@ export async function initServerApp() {
 
 const normalizeOrigin = (value) => String(value || '').trim().replace(/\/+$/, '');
 
-const configuredOrigins = String(process.env.CLIENT_ORIGIN || '')
-  .split(',')
+const configuredOrigins = [
+  ...String(process.env.CLIENT_URL || '').split(','),
+  ...String(process.env.CLIENT_ORIGIN || '').split(','),
+]
   .map(normalizeOrigin)
   .filter(Boolean);
 

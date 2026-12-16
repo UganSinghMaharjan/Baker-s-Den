@@ -743,6 +743,7 @@ router.post('/orders/invoice', trackAndInvoiceRateLimiter, async (req, res) => {
     const vercelUrl = process.env.VERCEL_URL ? `https://${process.env.VERCEL_URL}` : '';
     const originHeader =
       req.get('origin') ||
+      process.env.CLIENT_URL ||
       process.env.CLIENT_ORIGIN ||
       vercelProd ||
       vercelUrl ||

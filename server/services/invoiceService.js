@@ -35,6 +35,7 @@ function formatNptDateTime(iso) {
 export async function generateOrderInvoicePdf(order, options = {}) {
   const clientOrigin = String(
     options.clientOrigin ||
+      process.env.CLIENT_URL ||
       process.env.CLIENT_ORIGIN ||
       (process.env.VERCEL_PROJECT_PRODUCTION_URL
         ? `https://${process.env.VERCEL_PROJECT_PRODUCTION_URL}`

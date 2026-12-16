@@ -41,6 +41,7 @@ function resolveClientOrigin(req) {
   const vercelUrl = process.env.VERCEL_URL ? `https://${process.env.VERCEL_URL}` : '';
   return (
     req.get('origin') ||
+    process.env.CLIENT_URL ||
     process.env.CLIENT_ORIGIN ||
     vercelProd ||
     vercelUrl ||
