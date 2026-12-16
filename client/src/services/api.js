@@ -6,7 +6,8 @@ export function getApiBaseUrl() {
     if (/^https?:\/\/(localhost|127\.0\.0\.1)(:|\/|$)/i.test(configured)) {
       return '/api'
     }
-    return configured.replace(/\/+$/, '')
+    const clean = configured.replace(/\/+$/, '')
+    return clean.endsWith('/api') ? clean : `${clean}/api`
   }
   return '/api'
 }
